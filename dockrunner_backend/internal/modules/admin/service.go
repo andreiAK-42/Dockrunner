@@ -63,6 +63,9 @@ func (s *Service) ListContainers(ctx context.Context) ([]ContainerRecord, error)
 }
 
 func (s *Service) ContainerAction(ctx context.Context, id, action string) error {
+	if action == "forget" {
+		return s.ForgetContainer(ctx, id)
+	}
 	if s.queue == nil {
 		return errors.New("queue unavailable")
 	}
@@ -91,6 +94,29 @@ func (s *Service) ContainerAction(ctx context.Context, id, action string) error 
 		return err
 	}
 	return nil
+}
+
+// ForgetContainer удаляет запись из центральной БД, когда контейнер уже удалён
+// вручную (Portainer/docker) или узел недоступен. Задача remove всё равно
+// публикуется best-effort: вернувшийся агент дочистит ресурсы.
+func (s *Service) ForgetContainer(ctx context.Context, id string) error {
+	rec, err := s.repo.GetContainer(ctx, id)
+	if err != nil {
+		return err
+	}
+	if s.queue != nil {
+		body, _ := json.Marshal(map[string]any{
+			"type":          "remove",
+			"deployment_id": rec.ID,
+			"app_id":        rec.AppID,
+			"app_name":      rec.AppName,
+			"owner":         rec.OwnerLogin,
+		})
+		if err := s.queue.Publish(ctx, "agent."+rec.NodeID, body); err != nil {
+			s.logger.Warn("forget: remove task not published", zap.String("deployment", id), zap.Error(err))
+		}
+	}
+	return s.repo.DeleteContainer(ctx, id)
 }
 
 func (s *Service) RebootServer(ctx context.Context, id string) error {

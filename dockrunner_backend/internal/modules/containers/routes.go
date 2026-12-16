@@ -18,6 +18,7 @@ func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
 		containers.POST("/run", h.Run)
 		containers.POST("/refresh", h.Refresh)
 		containers.GET("/mine", h.Mine)
+		containers.GET("/busy-ports", h.BusyPorts)
 		containers.GET("/:id/logs", h.ContainerLogs)
 		containers.GET("/:id/spec", h.ContainerSpec)
 		containers.POST("/:id/recreate", h.RecreateContainer)        // admin direct recreate

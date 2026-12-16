@@ -1,5 +1,5 @@
 # Общий стенд: backend + frontend.
-# Инфраструктура (postgres, rabbitmq, victoria-metrics, victoria-logs) поднимается
+# Инфраструктура (postgres, rabbitmq, beszel, dozzle) поднимается
 # отдельно из docker-compose-services.yml — в той же docker-сети/на той же машине.
 # Агент на этом стенде НЕ поднимается: ему нужен docker-сокет хоста,
 # поэтому агент ставится отдельно на каждый сервер
@@ -26,8 +26,8 @@ services:
       context: ./dockrunner
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8080}
-        VITE_VICTORIA_LOGS_URL: ${VITE_VICTORIA_LOGS_URL:-http://localhost:9428}
-        VITE_VICTORIA_METRICS_URL: ${VITE_VICTORIA_METRICS_URL:-http://localhost:8428}
+        VITE_BESZEL_URL: ${VITE_BESZEL_URL:-http://localhost:8090}
+        VITE_DOZZLE_URL: ${VITE_DOZZLE_URL:-http://localhost:8081}
     restart: unless-stopped
     ports:
       - "5173:80"

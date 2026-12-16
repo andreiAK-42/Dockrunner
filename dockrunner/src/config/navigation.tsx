@@ -40,6 +40,7 @@ import {
   Users,
   Server,
   Terminal,
+  ScrollText,
   RussianRuble,
   CreditCard,
 } from 'lucide-react';
@@ -58,6 +59,7 @@ export const NAVIGATION: NavItem[] = [
   { key: 'admin-nodes',      label: 'Серверы',       icon: <Server size={20} />,  path: '/admin', hash: '#servers',  roles: ['admin'] },
   { key: 'admin-requests',   label: 'Заявки',        icon: <FileClock size={20} />, path: '/admin', hash: '#requests', roles: ['admin'] },
   { key: 'admin-logs',       label: 'Логи',          icon: <Terminal size={20} />, path: '/admin', hash: '#logs',     roles: ['admin'] },
+  { key: 'admin-audit',      label: 'Аудит',         icon: <ScrollText size={20} />, path: '/admin', hash: '#audit',  roles: ['admin'] },
   { key: 'admin-pricing',    label: 'Тарифы',        icon: <RussianRuble size={20} />, path: '/admin', hash: '#pricing',  roles: ['admin'] },
   { key: 'admin-balances',   label: 'Балансы',       icon: <CreditCard size={20} />, path: '/admin', hash: '#balances', roles: ['admin'] },
 

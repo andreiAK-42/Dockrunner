@@ -7,9 +7,7 @@ import {
   removeContainer,
   startContainer,
   stopContainer,
-  applyDockerCommand,
-  parseDockerRunCommand,
-  findImmutableCommandChanges,
+  applyContainerParams,
 } from '../api/containers'
 import { useRealtimeStatus } from './useRealtime'
 import { useContainerLogs } from './useContainerLogs'
@@ -18,7 +16,10 @@ import type { MineContainer, ContainerSpec } from '../api/containers'
 import { ApiError } from '../api/client'
 import { openAuthedWS } from '../api/ws'
 import { IN_PROGRESS_STATUSES } from '../utils/status'
-import { buildDockerRun, specEnvArgs, shellArg, getErrorText } from '../utils/dockerCommand'
+import { buildDockerRun, shellArg, getErrorText } from '../utils/dockerCommand'
+import { buildEnvMap, buildMappedVolumes } from '../utils/docker'
+import type { EnvRowData } from '../components/forms/EnvRow'
+import type { VolumeRowData } from '../components/forms/VolumeRow'
 
 const POLL_INTERVAL_MS = 5000
 const DELETE_TIMEOUT_MS = 120000
@@ -44,8 +45,17 @@ export interface UseContainerDetailReturn {
   envConfigs: { id: string; name: string; vars: { key: string; value: string }[] }[]
   setEnvConfigId: (id: string) => void
   envConfigId: string
-  editedDockerCmd: string | null
-  setEditedDockerCmd: (cmd: string | null) => void
+  paramEnv: EnvRowData[]
+  paramVolumes: VolumeRowData[]
+  paramRestart: string
+  paramsDirty: boolean
+  handleEnvChange: (index: number, patch: Partial<EnvRowData>) => void
+  handleEnvAdd: () => void
+  handleEnvRemove: (index: number) => void
+  handleVolumeChange: (index: number, patch: Partial<VolumeRowData>) => void
+  handleVolumeAdd: () => void
+  handleVolumeRemove: (index: number) => void
+  handleRestartChange: (policy: string) => void
   applyingCommand: boolean
   updating: boolean
   deleting: boolean
@@ -70,14 +80,13 @@ export interface UseContainerDetailReturn {
   logsLoading: boolean
   isBuilding: boolean
   generatedDockerCmd: string
-  displayedDockerCmd: string
   recordId: string | undefined
 
   // Actions
   verifyContainerStatus: () => Promise<void>
   handleDelete: () => Promise<void>
   handleRefresh: () => Promise<void>
-  applyEditedCommand: () => Promise<void>
+  applyLaunchParams: () => Promise<void>
   handleOp: (action: 'start' | 'stop' | 'restart') => Promise<void>
   handleCopyLogs: () => void
   showMessage: (ok: boolean, text: string) => void
@@ -89,7 +98,12 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
 
   const { configs } = useEnvConfigs()
   const [envConfigId, setEnvConfigId] = useState('')
-  const [editedDockerCmd, setEditedDockerCmd] = useState<string | null>(null)
+  const [paramEnv, setParamEnv] = useState<EnvRowData[]>([])
+  const [paramVolumes, setParamVolumes] = useState<VolumeRowData[]>([])
+  const [paramRestart, setParamRestart] = useState('unless-stopped')
+  // Строки редактируются один раз на spec: периодическая проверка статуса
+  // обновляет spec и не должна затирать несохранённые правки пользователя.
+  const paramsInitRef = useRef<string | null>(null)
   const [applyingCommand, setApplyingCommand] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -178,13 +192,54 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
 
   const busy = updating || deleting || applyingCommand || acting !== ''
 
-  let envArgs = specEnvArgs(spec)
-  if (selectedEnv) {
-    envArgs = selectedEnv.vars.map((item) => `--env ${shellArg(`${item.key}=${item.value}`)}`).join(' ')
+  const envArgs = paramEnv
+    .filter((row) => row.key.trim())
+    .map((row) => `--env ${shellArg(`${row.key.trim()}=${row.value}`)}`)
+    .join(' ')
+  const generatedDockerCmd = buildDockerRun(spec, envArgs)
+
+  useEffect(() => {
+    if (!spec) {
+      paramsInitRef.current = null
+      return
+    }
+    if (paramsInitRef.current === spec.id) return
+    paramsInitRef.current = spec.id
+    setParamEnv(Object.entries(spec.env ?? {}).map(([key, value]) => ({ key, value })))
+    setParamVolumes((spec.volumes ?? []).map((v) => ({ hostPath: v.name || v.host_path || '', containerPath: v.container_path })))
+    setParamRestart(spec.restart_policy || 'unless-stopped')
+  }, [spec])
+
+  // Выбор сохранённого env-конфига подставляет его переменные в редактор,
+  // сохраняя собственные строки пользователя с другими ключами.
+  const selectEnvConfig = (id: string) => {
+    setEnvConfigId(id)
+    const config = configs.find((c) => c.id === id)
+    if (!config) return
+    const configKeys = new Set(config.vars.map((v) => v.key))
+    setParamEnv((prev) => {
+      const kept = prev.filter((row) => row.key.trim() && !configKeys.has(row.key.trim()))
+      return [...kept, ...config.vars.map((v) => ({ key: v.key, value: v.value }))]
+    })
   }
 
-  const generatedDockerCmd = buildDockerRun(spec, envArgs)
-  const displayedDockerCmd = editedDockerCmd ?? generatedDockerCmd
+  const paramsDirty = !!spec && (
+    JSON.stringify(paramEnv) !== JSON.stringify(Object.entries(spec.env ?? {}).map(([key, value]) => ({ key, value }))) ||
+    JSON.stringify(paramVolumes) !== JSON.stringify((spec.volumes ?? []).map((v) => ({ hostPath: v.name || v.host_path || '', containerPath: v.container_path }))) ||
+    paramRestart !== (spec.restart_policy || 'unless-stopped')
+  )
+
+  const handleEnvChange = (index: number, patch: Partial<EnvRowData>) => {
+    setParamEnv((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+  }
+  const handleEnvAdd = () => setParamEnv((prev) => [...prev, { key: '', value: '' }])
+  const handleEnvRemove = (index: number) => setParamEnv((prev) => prev.filter((_, i) => i !== index))
+  const handleVolumeChange = (index: number, patch: Partial<VolumeRowData>) => {
+    setParamVolumes((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+  }
+  const handleVolumeAdd = () => setParamVolumes((prev) => [...prev, { hostPath: '', containerPath: '' }])
+  const handleVolumeRemove = (index: number) => setParamVolumes((prev) => prev.filter((_, i) => i !== index))
+  const handleRestartChange = (policy: string) => setParamRestart(policy)
 
   useEffect(() => {
     cancelWaitRef.current = false
@@ -248,7 +303,7 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
     setSpec(null)
     setBuildLog(null)
     setBuildLogError('')
-    setEditedDockerCmd(null)
+    paramsInitRef.current = null
     /* eslint-enable react-hooks/set-state-in-effect */
     if (!recordId) {
       return
@@ -457,11 +512,19 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
     } catch (deleteError) {
       setDeleting(false)
       const isConflict = deleteError instanceof ApiError && deleteError.status === 409
-      if (isConflict) {
-        showMessage(false, deleteError.message)
-      } else {
-        showMessage(false, getErrorText(deleteError, 'Не удалось удалить'))
+      const message = getErrorText(deleteError, 'Не удалось удалить')
+      // Узел недоступен: предлагаем снести только запись (контейнер мог быть
+      // удалён вручную). Бэкенд проверит живой контейнер, если узел онлайн.
+      if (!isConflict && message.includes('узел') && window.confirm(`${message}\n\nУдалить запись из панели без подтверждения на узле? Если контейнер ещё жив, он продолжит работать.`)) {
+        try {
+          await removeContainer(deletedId, true)
+          onDeleted?.()
+        } catch (forceError) {
+          showMessage(false, getErrorText(forceError, 'Не удалось удалить запись'))
+        }
+        return
       }
+      showMessage(false, message)
     }
   }
 
@@ -505,23 +568,16 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
     }
   }
 
-  const applyEditedCommand = async () => {
-    if (!record?.id || !displayedDockerCmd.trim()) return
+  const applyLaunchParams = async () => {
+    if (!record?.id || !spec || !paramsDirty) return
 
-    let immutableChanges: string[]
+    let env: Record<string, string>
+    let volumes: ReturnType<typeof buildMappedVolumes>
     try {
-      const reference = parseDockerRunCommand(generatedDockerCmd)
-      const edited = parseDockerRunCommand(displayedDockerCmd)
-      immutableChanges = findImmutableCommandChanges(reference, edited)
+      env = buildEnvMap(paramEnv)
+      volumes = buildMappedVolumes(paramVolumes)
     } catch (e) {
-      showMessage(false, e instanceof Error ? e.message : 'Не удалось разобрать команду запуска')
-      return
-    }
-    if (immutableChanges.length > 0) {
-      showMessage(
-        false,
-        `Нельзя изменить ${immutableChanges.join(', ')} запущенного контейнера — для этого обновите приложение.`,
-      )
+      showMessage(false, e instanceof Error ? e.message : 'Проверьте параметры запуска')
       return
     }
 
@@ -530,8 +586,8 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
     setApplyingCommand(true)
     showMessage(false, '')
     try {
-      await applyDockerCommand(record.id, displayedDockerCmd)
-      setEditedDockerCmd(null)
+      await applyContainerParams(record.id, { env, volumes, restart_policy: paramRestart })
+      paramsInitRef.current = null
       const refreshed = await fetchContainerSpec(record.id)
       setSpec(refreshed.data)
       showMessage(true, 'Параметры применены: контейнер пересоздан.')
@@ -603,10 +659,19 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
     spec,
     selectedEnvConfig: selectedEnv,
     envConfigs: configs,
-    setEnvConfigId,
+    setEnvConfigId: selectEnvConfig,
     envConfigId,
-    editedDockerCmd,
-    setEditedDockerCmd,
+    paramEnv,
+    paramVolumes,
+    paramRestart,
+    paramsDirty,
+    handleEnvChange,
+    handleEnvAdd,
+    handleEnvRemove,
+    handleVolumeChange,
+    handleVolumeAdd,
+    handleVolumeRemove,
+    handleRestartChange,
     applyingCommand,
     updating,
     deleting,
@@ -631,14 +696,13 @@ export function useContainerDetail(options: UseContainerDetailOptions): UseConta
     logsLoading,
     isBuilding,
     generatedDockerCmd,
-    displayedDockerCmd,
     recordId,
 
     // Actions
     verifyContainerStatus,
     handleDelete,
     handleRefresh,
-    applyEditedCommand,
+    applyLaunchParams,
     handleOp,
     handleCopyLogs,
     showMessage,

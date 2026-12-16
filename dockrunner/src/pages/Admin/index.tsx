@@ -14,6 +14,7 @@ import RequestsTab from './tabs/RequestsTab'
 import PricingTab from './tabs/PricingTab'
 import BalancesTab from './tabs/BalancesTab'
 import LogsTab from './tabs/LogsTab'
+import AuditTab from './tabs/AuditTab'
 import { useLocation } from 'react-router-dom'
 import styles from './Admin.module.scss'
 
@@ -26,6 +27,7 @@ const HASH_TO_TAB: Record<string, number> = {
   '#pricing': 4,
   '#balances': 5,
   '#logs': 6,
+  '#audit': 7,
 }
 
 export default function Admin() {
@@ -106,7 +108,7 @@ export default function Admin() {
     }
   }, [connected, dispatch, reloadAll])
 
-  const handleContainerAction = (id: string, action: 'stop' | 'restart' | 'remove') => {
+  const handleContainerAction = (id: string, action: 'stop' | 'restart' | 'remove' | 'forget') => {
     if (actingId) return
     setActingId(id)
     setError('')
@@ -172,6 +174,10 @@ export default function Admin() {
 
       {tab === 6 && (
         <LogsTab />
+      )}
+
+      {tab === 7 && (
+        <AuditTab />
       )}
     </Box>
   )

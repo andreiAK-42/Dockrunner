@@ -65,6 +65,29 @@ func (h *Handler) Mine(c *gin.Context) {
 	response.OK(c, containers)
 }
 
+// BusyPorts godoc
+// @Summary Занятые host-порты узла (по всем пользователям)
+// @Tags containers
+// @Produce json
+// @Security BearerAuth
+// @Param node_id query string true "ID узла"
+// @Success 200 {object} response.Success{data=[]containers.BusyPort}
+// @Router /api/v1/containers/busy-ports [get]
+func (h *Handler) BusyPorts(c *gin.Context) {
+	nodeID := c.Query("node_id")
+	if nodeID == "" {
+		response.BadRequest(c, "node_id is required")
+		return
+	}
+	ports, err := h.service.BusyPorts(c.Request.Context(), nodeID)
+	if err != nil {
+		h.logger.Warn("busy ports failed", zap.Error(err))
+		response.Internal(c, "failed to list busy ports")
+		return
+	}
+	response.OK(c, ports)
+}
+
 // ContainerLogs godoc
 // @Summary Хвост логов контейнера через воркер
 // @Tags containers
@@ -371,12 +394,19 @@ func (h *Handler) Refresh(c *gin.Context) {
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "ID деплоя"
+// @Param force query bool false "Удалить запись, даже если контейнер уже удалён вручную или узел офлайн"
 // @Success 202 {object} response.Success
 // @Failure 404 {object} response.Error
 // @Failure 409 {object} response.Error
 // @Router /api/v1/containers/{id} [delete]
 func (h *Handler) Remove(c *gin.Context) {
-	if err := h.service.RemoveByID(c.Request.Context(), c.GetString("login"), c.Param("id")); err != nil {
+	var err error
+	if c.Query("force") == "true" {
+		err = h.service.ForceRemoveByID(c.Request.Context(), c.GetString("login"), c.Param("id"))
+	} else {
+		err = h.service.RemoveByID(c.Request.Context(), c.GetString("login"), c.Param("id"))
+	}
+	if err != nil {
 		if err == ErrNotFound {
 			response.NotFound(c, "application not found")
 			return

@@ -1,13 +1,17 @@
 # Агент воркера — ставится на КАЖДЫЙ сервер, где разворачиваются приложения.
 #
 # ЗАПУСК:
-#   1) cp env.agent.example env.agent          # заполнить AGENT_TOKEN, CENTRAL_URL, RABBITMQ_URL, VICTORIA_*
+#   1) cp env.agent.example env.agent          # заполнить AGENT_TOKEN, CENTRAL_URL, RABBITMQ_URL, BESZEL_*
 #   2) docker compose -f docker-compose-services-agent.yml up -d --build
 #
 # Требования: Docker на хосте (сокет проброшен в контейнер), доступность
 # центральной RabbitMQ и центрального бэкенда из этой машины.
 # Состояние (SQLite, workspace с клонами репозиториев) — в volume agent-data.
 # AGENT_NAME должен быть уникальным на каждом воркере.
+#
+# Мониторинг: beszel-agent шлёт метрики в hub на центре (BESZEL_KEY/TOKEN/HUB_URL),
+# dozzle-agent отдаёт live-логи контейнеров в Dozzle на центре (порт 7007).
+# Порт 7007 закрыть фаерволом от интернета — у агента Dozzle нет аутентификации.
 
 services:
   agent:
@@ -21,10 +25,47 @@ services:
       # Управление docker-демоном хоста
       - /var/run/docker.sock:/var/run/docker.sock
       # SQLite + workspace (<owner>/<project> клоны) — /data внутри контейнера
-      - agent-data:/data
+      # Бинд-маунт хостовой папки (должен совпадать с HOST_WORKSPACE_DIR в env.agent)
+      - /opt/agent-data:/data
     ports:
       # HTTP API агента: логи, файлы, спека (панель ходит сюда напрямую)
       - "8090:8090"
 
-volumes:
-  agent-data:
+  # Beszel agent: метрики хоста и контейнеров для hub на центральном сервере.
+  # network_mode: host нужен для статистики сетевых интерфейсов хоста.
+  # KEY/TOKEN/HUB_URL берутся из hub («Add system», /settings/tokens).
+  beszel-agent:
+    image: henrygd/beszel-agent:latest
+    restart: unless-stopped
+    network_mode: host
+    # KEY/TOKEN/HUB_URL — в env.agent (значения из hub: «Add system», /settings/tokens)
+    env_file:
+      - env.agent
+    environment:
+      LISTEN: "45876"
+    volumes:
+      - /opt/beszel-agent-data:/var/lib/beszel-agent
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  # Dozzle agent: live-логи контейнеров воркера для Dozzle на центре.
+  # Подключение на центре: DOZZLE_REMOTE_AGENT=<ip-воркера>:7007|worker-01
+  # Shell/actions отключены; для доступа через интернет — общие сертификаты
+  # (dozzle generate-certs, DOZZLE_CERT/DOZZLE_KEY на центре и агентах).
+  dozzle-agent:
+    image: amir20/dozzle:latest
+    command: agent
+    restart: unless-stopped
+    # DOZZLE_HOSTNAME — в env.agent (имя воркера для сайдбара Dozzle)
+    env_file:
+      - env.agent
+    environment:
+      DOZZLE_ENABLE_SHELL: "false"
+      DOZZLE_ENABLE_ACTIONS: "false"
+    ports:
+      - "7007:7007"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /opt/dozzle-agent-data:/data
+
+# volumes:
+#   agent-data:

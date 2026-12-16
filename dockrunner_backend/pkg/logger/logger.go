@@ -3,25 +3,20 @@ package logger
 import (
 	"os"
 	"path/filepath"
-	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
-
-	"dockrunner_backend/pkg/vlogs"
 )
 
 // Как устроено логирование:
 //
-// - Все логи (Info и выше, уровень — через LOG_LEVEL) пишутся в VictoriaLogs,
-//   если задана VICTORIA_LOGS_URL, иначе — в файл LOG_DIR/app.log.
+// - Все логи (Info и выше, уровень — через LOG_LEVEL) пишутся в файл LOG_DIR/app.log.
 // - В терминал попадает только важное:
 //   - Warn и выше (ошибки, падения, варнинги),
 //   - Info, помеченные через Important (запуск/остановка сервера).
 //
 // Шумные Info (HTTP-запросы, heartbeat) в терминал не попадают.
-// Отправка в VictoriaLogs асинхронная и неблокирующая: очередь ограничена,
-// при переполнении записи дропаются, повторов нет.
+// Live-логи контейнеров смотрятся через Dozzle, метрики узлов — через Beszel.
 
 const (
 	// ImportantName — имя под-логгера, чьи Info тоже идут в терминал.
@@ -35,19 +30,11 @@ const (
 type Config struct {
 	// Env — "production" или другое. В production в файл идёт JSON.
 	Env string
-	// Dir — каталог для app.log. Пусто — файлы не пишутся, всё как раньше в терминал.
-	// Используется, только если не задана VictoriaLogsURL.
+	// Dir — каталог для app.log. Пусто — файлы не пишутся, всё в терминал.
 	Dir string
 	// Level — минимальный уровень для файла. Пусто — Info.
 	// Перекрывается переменной окружения LOG_LEVEL, если она задана.
 	Level string
-
-	// VictoriaLogsURL — адрес VictoriaLogs. Задан — логи уходят туда вместо файла.
-	VictoriaLogsURL string
-	// VictoriaToken — Bearer-токен для vmauth (можно пусто в доверенной сети).
-	VictoriaToken string
-	// Service — имя сервиса (stream-поле в VictoriaLogs).
-	Service string
 }
 
 // New — как раньше: только терминал, без файлов.
@@ -56,7 +43,7 @@ func New(env string) (*zap.Logger, error) {
 	return NewWithConfig(Config{Env: env})
 }
 
-// NewWithConfig собирает логгер: VictoriaLogs или файл (всё) + терминал (только важное).
+// NewWithConfig собирает логгер: файл (всё) + терминал (только важное).
 func NewWithConfig(cfg Config) (*zap.Logger, error) {
 	level := parseLevel(cfg.Level)
 
@@ -64,15 +51,7 @@ func NewWithConfig(cfg Config) (*zap.Logger, error) {
 	consoleEncoder := buildConsoleEncoder(cfg.Env)
 
 	var destCore zapcore.Core
-	if cfg.VictoriaLogsURL != "" {
-		sender := vlogs.New(cfg.VictoriaLogsURL, cfg.VictoriaToken, 5*time.Second, "service", "env", "host")
-		hostname, _ := os.Hostname()
-		destCore = &vlogCore{
-			LevelEnabler: level,
-			sender:       sender,
-			fields:       map[string]any{"service": cfg.Service, "env": cfg.Env, "host": hostname},
-		}
-	} else if cfg.Dir != "" {
+	if cfg.Dir != "" {
 		fileWriter, err := openAppLog(cfg.Dir)
 		if err != nil {
 			return nil, err
@@ -167,59 +146,3 @@ func (c *consoleFilterCore) Check(entry zapcore.Entry, checked *zapcore.CheckedE
 	return checked
 }
 
-// vlogCore пересылает записи в VictoriaLogs: запись + поля кодируются
-// в map и ставятся в неблокирующую очередь sender'а.
-type vlogCore struct {
-	zapcore.LevelEnabler
-	sender *vlogs.Sender
-	fields map[string]any
-}
-
-func (c *vlogCore) With(fields []zapcore.Field) zapcore.Core {
-	enc := zapcore.NewMapObjectEncoder()
-	for _, f := range fields {
-		f.AddTo(enc)
-	}
-	merged := make(map[string]any, len(c.fields)+len(enc.Fields))
-	for k, v := range c.fields {
-		merged[k] = v
-	}
-	for k, v := range enc.Fields {
-		merged[k] = v
-	}
-	return &vlogCore{LevelEnabler: c.LevelEnabler, sender: c.sender, fields: merged}
-}
-
-func (c *vlogCore) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcore.CheckedEntry {
-	if c.Enabled(entry.Level) {
-		return checked.AddCore(entry, c)
-	}
-	return checked
-}
-
-func (c *vlogCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
-	rec := make(map[string]any, len(c.fields)+len(fields)+4)
-	for k, v := range c.fields {
-		rec[k] = v
-	}
-	rec["time"] = entry.Time.UTC().Format(time.RFC3339Nano)
-	rec["level"] = entry.Level.String()
-	rec["message"] = entry.Message
-	if entry.LoggerName != "" {
-		rec["logger"] = entry.LoggerName
-	}
-	if entry.Caller.Defined {
-		rec["caller"] = entry.Caller.String()
-	}
-	enc := zapcore.NewMapObjectEncoder()
-	for _, f := range fields {
-		f.AddTo(enc)
-	}
-	for k, v := range enc.Fields {
-		rec[k] = v
-	}
-	c.sender.Send(rec)
-	return nil
-}
-
-func (c *vlogCore) Sync() error { return nil }

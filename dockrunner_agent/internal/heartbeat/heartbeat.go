@@ -10,7 +10,6 @@ import (
 	"dockrunner_agent/internal/config"
 	"dockrunner_agent/internal/docker"
 	"dockrunner_agent/internal/geo"
-	"dockrunner_agent/internal/victoria"
 )
 
 type UserStorage struct {
@@ -45,22 +44,13 @@ type Report struct {
 	NetUpMbps   float64       `json:"net_up_mbps"`
 }
 
-func Start(ctx context.Context, logger *slog.Logger, cfg *config.Config, db *sql.DB, dock *docker.Client, metrics *victoria.MetricsWriter, geo *geo.Location) {
+func Start(ctx context.Context, logger *slog.Logger, cfg *config.Config, db *sql.DB, dock *docker.Client, geo *geo.Location) {
 	// Send the first heartbeat immediately so the central server receives the
 	// IP/location detected during agent startup without waiting one full interval.
 	send := func() {
 		report, err := Collect(ctx, db, dock, cfg, geo)
 		if err != nil {
 			logger.Warn("heartbeat metrics collection failed", "error", err)
-		}
-		if metrics != nil {
-			line := victoria.NodeMetricsLine(report.AgentID, cfg.AgentName,
-				report.CPUPercent, report.MemUsedGB, report.MemTotalGB,
-				report.DiskUsedGB, report.DiskTotalGB, report.Containers,
-				report.NetDownMbps, report.NetUpMbps)
-			if err := metrics.Write(ctx, line); err != nil {
-				logger.Warn("victoria metrics write failed", "error", err)
-			}
 		}
 		if err := sendOnce(ctx, cfg.CentralURL, cfg.Token, report); err != nil {
 			logger.Warn("heartbeat failed", "error", err)

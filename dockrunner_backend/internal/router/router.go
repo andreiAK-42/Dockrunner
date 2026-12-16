@@ -13,6 +13,7 @@ import (
 	"dockrunner_backend/internal/middleware"
 	"dockrunner_backend/internal/modules/admin"
 	"dockrunner_backend/internal/modules/agents"
+	"dockrunner_backend/internal/modules/audit"
 	"dockrunner_backend/internal/modules/auth"
 	"dockrunner_backend/internal/modules/balances"
 	"dockrunner_backend/internal/modules/containers"
@@ -29,7 +30,6 @@ import (
 	"dockrunner_backend/internal/modules/volumes"
 	"dockrunner_backend/internal/oplock"
 	"dockrunner_backend/internal/realtime"
-	"dockrunner_backend/pkg/database/victoriametrics"
 	"dockrunner_backend/pkg/queue"
 	"dockrunner_backend/pkg/token"
 
@@ -43,7 +43,6 @@ type Dependencies struct {
 	Config   *config.Config
 	Logger   *zap.Logger
 	Postgres *pgxpool.Pool
-	Metrics  *victoriametrics.Client
 	Queue    *queue.Client
 	// Shared instances built in main and also used by the events consumer.
 	// If nil, the router builds local ones (dev mode without task results).
@@ -62,13 +61,6 @@ func postgresReady(deps Dependencies, ctx context.Context) bool {
 		return true // dev mode without DB = ready
 	}
 	return deps.Postgres.Ping(ctx) == nil
-}
-
-func metricsReady(deps Dependencies, ctx context.Context) bool {
-	if deps.Metrics == nil {
-		return true
-	}
-	return deps.Metrics.Ping(ctx) == nil
 }
 
 func New(deps Dependencies) *gin.Engine {
@@ -103,18 +95,25 @@ func New(deps Dependencies) *gin.Engine {
 	r.GET("/ready", func(c *gin.Context) {
 		ctx := c.Request.Context()
 		pgOK := postgresReady(deps, ctx)
-		metricsOK := metricsReady(deps, ctx)
-		ready := pgOK && metricsOK
 
 		status := http.StatusOK
-		if !ready {
+		if !pgOK {
 			status = http.StatusServiceUnavailable
 		}
-		c.JSON(status, gin.H{"ready": ready, "postgres": pgOK, "victoria_metrics": metricsOK})
+		c.JSON(status, gin.H{"ready": pgOK, "postgres": pgOK})
 	})
 
 	api := r.Group("/api")
 	v1 := api.Group("/v1")
+
+	// --- Audit (журнал действий: входы, операции, админ-действия) ---
+	if deps.Postgres != nil {
+		auditRepo := audit.NewRepository(deps.Postgres, deps.Logger)
+		auditService := audit.NewService(auditRepo, deps.Logger)
+		auditService.StartCleanup(context.Background(), deps.Config.AuditRetentionDays)
+		v1.Use(audit.Middleware(auditService))
+		audit.RegisterRoutes(v1, audit.NewHandler(auditService, deps.Logger), deps.Config.JWTSecret)
+	}
 
 	// --- Realtime events (WebSocket, query-token auth) ---
 	hub := deps.Realtime
@@ -160,8 +159,12 @@ func New(deps Dependencies) *gin.Engine {
 	agentsHandler := agents.NewHandler(agentsService, deps.Logger)
 	agents.RegisterRoutes(v1, agentsHandler, deps.Config.JWTSecret, deps.Config.AgentToken)
 
-	// --- Overview (cluster stats) ---
-	overviewHandler := overview.NewHandler(deps.Metrics, deps.Logger)
+	// --- Overview (cluster stats: суточные агрегаты heartbeat'ов из Postgres) ---
+	var overviewRepo *overview.Repository
+	if deps.Postgres != nil {
+		overviewRepo = overview.NewRepository(deps.Postgres)
+	}
+	overviewHandler := overview.NewHandler(overviewRepo, deps.Logger)
 	overview.RegisterRoutes(v1, overviewHandler, deps.Config.JWTSecret)
 
 	// --- Volumes ---
@@ -222,6 +225,15 @@ func New(deps Dependencies) *gin.Engine {
 	}, deps.Logger)
 	integrationsHandler := integrations.NewHandler(integrationsService, deps.Logger)
 	integrations.RegisterRoutes(v1, integrationsHandler, deps.Config.JWTSecret)
+
+	// Каскадное удаление пользователя: снос контейнеров/томов/папок на воркерах,
+	// учёток managed-БД и refresh-токена перед удалением записей в БД.
+	usersService.SetCleaner(userCleaner{
+		containers:   containersService,
+		integrations: integrationsService,
+		refresh:      refreshStore,
+		logger:       deps.Logger,
+	})
 
 	// --- Balances ---
 	balancesRepo := balances.NewRepository(deps.Postgres, deps.Logger)

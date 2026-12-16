@@ -27,7 +27,6 @@ import (
 	"dockrunner_backend/internal/realtime"
 	"dockrunner_backend/internal/router"
 	"dockrunner_backend/pkg/database/postgre"
-	"dockrunner_backend/pkg/database/victoriametrics"
 	"dockrunner_backend/pkg/logger"
 	"dockrunner_backend/pkg/queue"
 )
@@ -47,11 +46,8 @@ func main() {
 	}
 
 	zlog, err := logger.NewWithConfig(logger.Config{
-		Env:             cfg.Env,
-		Dir:             cfg.LogDir, // fallback-файл, если VictoriaLogs не задана
-		VictoriaLogsURL: cfg.VictoriaLogsURL,
-		VictoriaToken:   cfg.VictoriaLogsToken,
-		Service:         "dockrunner-backend",
+		Env: cfg.Env,
+		Dir: cfg.LogDir,
 	})
 	if err != nil {
 		panic(fmt.Sprintf("failed to init logger: %v", err))
@@ -66,8 +62,6 @@ func main() {
 		zap.String("port", cfg.Port),
 		zap.Bool("env_file", cfg.EnvFile),
 		zap.String("postgres", config.RedactURL(cfg.PostgresURL)),
-		zap.String("victoria_metrics", config.RedactURL(cfg.VictoriaMetricsURL)),
-		zap.String("victoria_logs", config.RedactURL(cfg.VictoriaLogsURL)),
 		zap.String("rabbitmq", config.RedactURL(cfg.RabbitURL)),
 		zap.String("log_dir", cfg.LogDir),
 	)
@@ -78,14 +72,6 @@ func main() {
 	pg := connectPostgres(ctx, cfg, zlog)
 	if pg != nil {
 		defer pg.Close()
-	}
-
-	var metricsClient *victoriametrics.Client
-	if cfg.VictoriaMetricsURL != "" {
-		metricsClient = victoriametrics.New(cfg.VictoriaMetricsURL, cfg.VictoriaMetricsToken, 10*time.Second)
-		if err := metricsClient.Ping(ctx); err != nil {
-			zlog.Warn("victoria metrics not available", zap.Error(err))
-		}
 	}
 
 	ops := oplock.New()
@@ -101,7 +87,6 @@ func main() {
 		Config:            cfg,
 		Logger:            zlog,
 		Postgres:          pg,
-		Metrics:           metricsClient,
 		Queue:             queueClient,
 		OpTracker:         ops,
 		Realtime:          hub,

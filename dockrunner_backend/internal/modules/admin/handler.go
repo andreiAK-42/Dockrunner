@@ -53,12 +53,12 @@ func (h *Handler) ListContainers(c *gin.Context) {
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "ID деплоя"
-// @Param action path string true "Действие" Enums(stop, restart, remove)
+// @Param action path string true "Действие" Enums(stop, restart, remove, forget)
 // @Success 200 {object} response.Success
 // @Router /api/v1/admin/containers/{id}/{action} [post]
 func (h *Handler) ContainerAction(c *gin.Context) {
 	action := c.Param("action")
-	if action != "stop" && action != "restart" && action != "remove" {
+	if action != "stop" && action != "restart" && action != "remove" && action != "forget" {
 		response.BadRequest(c, "unknown action")
 		return
 	}

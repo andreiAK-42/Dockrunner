@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Stack, Typography, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, FormControl, InputLabel, Select, MenuItem, Card, CardContent, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, Alert, Grid } from '@mui/material'
-import { RefreshCw, Square, Trash2, Edit, Save } from 'lucide-react'
+import { RefreshCw, Square, Trash2, Edit, Save, Eraser } from 'lucide-react'
 import type { AdminUser, AdminContainer } from '../../../api/admin'
 import type { WorkerNode } from '../../../types/workerNode'
 import { adminUpdateContainerParams } from '../../../api/admin'
@@ -14,7 +14,7 @@ interface ContainersTabProps {
   users: AdminUser[]
   nodes: WorkerNode[]
   actingId: string
-  onAction: (id: string, action: 'stop' | 'restart' | 'remove') => void
+  onAction: (id: string, action: 'stop' | 'restart' | 'remove' | 'forget') => void
 }
 
 interface EditFormState {
@@ -223,6 +223,21 @@ export default function ContainersTab({ containers, users, nodes, actingId, onAc
                       <IconButton size="small" sx={{ color: 'error.main' }} disabled={actingId === adminContainer.id} onClick={() => { if (window.confirm(`Удалить контейнер ${adminContainer.app_name || adminContainer.id}?`)) onAction(adminContainer.id, 'remove') }}>
                         <Trash2 size={16} />
                       </IconButton>
+                      {(adminContainer.status === 'error' || adminContainer.status === 'stopped') && (
+                        <IconButton
+                          size="small"
+                          sx={{ color: 'warning.main' }}
+                          disabled={actingId === adminContainer.id}
+                          title="Удалить только запись из панели — для контейнеров, уже удалённых вручную (Portainer/docker), или при недоступном узле"
+                          onClick={() => {
+                            if (window.confirm(`Удалить запись ${adminContainer.app_name || adminContainer.id} из панели?\n\nИспользуйте, если контейнер уже удалён вручную или узел недоступен. Если контейнер ещё жив на узле, он продолжит работать.`)) {
+                              onAction(adminContainer.id, 'forget')
+                            }
+                          }}
+                        >
+                          <Eraser size={16} />
+                        </IconButton>
+                      )}
                     </Stack>
                   </TableCell>
                 </TableRow>

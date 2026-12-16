@@ -31,14 +31,6 @@ type Config struct {
 	PostgresMaxConnIdle time.Duration
 	PostgresHealthCheck time.Duration
 
-	// VictoriaMetrics (time-series, read-only: пишут сами агенты)
-	VictoriaMetricsURL   string
-	VictoriaMetricsToken string
-
-	// VictoriaLogs (централизованные логи)
-	VictoriaLogsURL   string
-	VictoriaLogsToken string
-
 	// RabbitMQ (async tasks)
 	RabbitURL           string
 	RabbitTLSSkipVerify bool
@@ -64,6 +56,9 @@ type Config struct {
 	// User host ports allowed range
 	PortsMin int
 	PortsMax int
+
+	// Audit log retention (days); 0 disables cleanup
+	AuditRetentionDays int
 
 	// Managed databases (провижининг пользователей СУБД).
 	// Хосты/порты для строк подключения, admin-доступ — для CREATE USER.
@@ -106,11 +101,6 @@ func Load() (*Config, error) {
 		PostgresMaxConnIdle: getDuration("POSTGRES_MAX_CONN_IDLE", 5*time.Minute),
 		PostgresHealthCheck: getDuration("POSTGRES_HEALTH_CHECK_PERIOD", 1*time.Minute),
 
-		VictoriaMetricsURL:   getEnv("VICTORIA_METRICS_URL", ""),
-		VictoriaMetricsToken: getEnv("VICTORIA_METRICS_TOKEN", ""),
-		VictoriaLogsURL:      getEnv("VICTORIA_LOGS_URL", ""),
-		VictoriaLogsToken:    getEnv("VICTORIA_LOGS_TOKEN", ""),
-
 		RabbitURL:           getEnv("RABBITMQ_URL", "amqp://dockrunner:dockrunner@localhost:5672/"),
 		RabbitTLSSkipVerify: getBool("RABBITMQ_TLS_SKIP_VERIFY", false),
 
@@ -131,6 +121,8 @@ func Load() (*Config, error) {
 
 		PortsMin: getInt("PORTS_MIN", 3000),
 		PortsMax: getInt("PORTS_MAX", 4000),
+
+		AuditRetentionDays: getInt("AUDIT_RETENTION_DAYS", 90),
 
 		DBPostgresHost:     getEnv("DB_POSTGRES_HOST", "pg.dockrunner.local"),
 		DBPostgresPort:     getInt("DB_POSTGRES_PORT", 5432),

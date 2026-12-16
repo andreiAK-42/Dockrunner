@@ -149,7 +149,7 @@ export async function fetchAdminContainers(): Promise<AdminContainer[]> {
   return res.data
 }
 
-export function adminContainerAction(id: string, action: 'stop' | 'restart' | 'remove') {
+export function adminContainerAction(id: string, action: 'stop' | 'restart' | 'remove' | 'forget') {
   return apiRequest(`/api/v1/admin/containers/${id}/${action}`, { method: 'POST' })
 }
 
@@ -216,6 +216,27 @@ export function setPricing(payload: { agent_id: string; cpu_per_core_hour: numbe
     method: 'PUT',
     body: payload,
   })
+}
+
+// Audit
+export interface AuditEvent {
+  id: string
+  created_at: string
+  actor_login: string
+  actor_ip: string
+  user_agent: string
+  action: string
+  target_type: string
+  target_id: string
+  details: string
+  success: boolean
+}
+
+export async function fetchAuditEvents(actor: string, page = 1, limit = 50): Promise<{ data: AuditEvent[]; total: number }> {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+  if (actor) params.set('actor', actor)
+  const res = await apiRequest<{ data: AuditEvent[]; total: number }>(`/api/v1/admin/audit?${params.toString()}`)
+  return { data: res.data, total: res.total }
 }
 
 // Balances

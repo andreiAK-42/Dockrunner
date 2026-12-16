@@ -51,9 +51,16 @@ func (s *Service) Create(ctx context.Context, req *Request) error {
 	if req.CPUCores <= 0 || req.MemoryGB <= 0 || req.DiskGB <= 0 || req.DurationHours <= 0 {
 		return errors.New("resources and duration must be positive")
 	}
-	if req.RepoURL != "" && req.Branch == "" {
+	if req.Image != "" {
+		return errors.New("запуск из произвольного образа запрещён — только git-репозиторий")
+	}
+	if req.RepoURL == "" {
+		return errors.New("repo_url is required")
+	}
+	if req.Branch == "" {
 		return errors.New("branch is required when repo_url is set")
 	}
+	req.ContainerName = ""
 	if err := s.repo.Create(ctx, req); err != nil {
 		return err
 	}

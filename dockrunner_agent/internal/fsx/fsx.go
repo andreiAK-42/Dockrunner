@@ -40,7 +40,8 @@ func Jail(base, owner, input string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	clean := filepath.Clean("/" + input)
+	clean := filepath.Clean(input)
+	clean = strings.TrimPrefix(clean, "/")
 	abs := filepath.Join(root, clean)
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || rel == ".." || (len(rel) > 3 && rel[:3] == ".."+string(filepath.Separator)) {

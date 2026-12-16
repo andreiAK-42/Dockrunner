@@ -14,14 +14,25 @@ import (
 // ErrForbidden — обычный админ трогает админа: нужен главный (суперпользователь).
 var ErrForbidden = errors.New("только главный администратор может управлять администраторами")
 
+// Cleaner сносит ресурсы пользователя вне таблицы users: контейнеры/тома/папки
+// на воркерах, учётки managed-БД, refresh-токены. Вызывается до каскада в БД.
+type Cleaner interface {
+	CleanupUser(ctx context.Context, userID, login string) error
+}
+
 type Service struct {
-	repo   *Repository
-	logger *zap.Logger
+	repo    *Repository
+	logger  *zap.Logger
+	cleaner Cleaner
 }
 
 func NewService(repo *Repository, logger *zap.Logger) *Service {
 	return &Service{repo: repo, logger: logger}
 }
+
+// SetCleaner подключает зачистку ресурсов (собирается в роутере, где доступны
+// containers/integrations/auth). Без cleaner удаление ограничивается каскадом БД.
+func (s *Service) SetCleaner(c Cleaner) { s.cleaner = c }
 
 func (s *Service) List(ctx context.Context, page, limit int) ([]User, int64, error) {
 	if limit <= 0 || limit > 100 {
@@ -167,5 +178,10 @@ func (s *Service) Delete(ctx context.Context, actorLogin, id string) error {
 	if err := checkManage(actor, target); err != nil {
 		return err
 	}
-	return s.repo.Delete(ctx, uid)
+	if s.cleaner != nil {
+		if err := s.cleaner.CleanupUser(ctx, target.ID.String(), target.Login); err != nil {
+			return err
+		}
+	}
+	return s.repo.DeleteCascade(ctx, uid, target.Login)
 }

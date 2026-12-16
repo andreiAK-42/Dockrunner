@@ -20,7 +20,6 @@ import (
 	"dockrunner_agent/internal/logs"
 	"dockrunner_agent/internal/queue"
 	"dockrunner_agent/internal/store"
-	"dockrunner_agent/internal/victoria"
 	"dockrunner_agent/internal/worker"
 )
 
@@ -35,10 +34,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Логирование: stdout + VictoriaLogs.
-	vlogHandler := victoria.NewLogHandler(cfg.VictoriaLogsURL, cfg.VictoriaToken,
-		"dockrunner-agent", "worker", cfg.AgentName, slog.LevelInfo, 5*time.Second, slog.Default())
-	logger := slog.New(victoria.NewMultiHandler(slog.NewTextHandler(os.Stdout, nil), vlogHandler))
+	// Логирование: stdout (docker logs). Live-логи контейнеров — через Dozzle.
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	logger.Info("Запуск Dockrunner агента",
 		"Версия", config.Version,
@@ -89,14 +86,11 @@ func main() {
 		}
 	}
 
-	// Подключение к Victoria Metrics
-	metricsWriter := victoria.NewMetricsWriter(cfg.VictoriaMetricsURL, cfg.VictoriaToken, 5*time.Second, logger)
-
 	// Получение данных о сервере
 	serverGeo := geo.Detect(ctx, logger)
 
 	// Запуск горутины Heartbeat
-	go heartbeat.Start(ctx, logger, cfg, db, dockCli, metricsWriter, &serverGeo)
+	go heartbeat.Start(ctx, logger, cfg, db, dockCli, &serverGeo)
 
 	// Настройка http сервера
 	apiSrv := api.New(cfg, db, dockCli, streamer, builds, logger.Info)
@@ -128,7 +122,6 @@ func main() {
 		logger.Error("Ошибка выключения API", "error", err)
 	}
 	streamer.Stop()
-	vlogHandler.Close()
 
 	logger.Info("Выключение агента")
 }

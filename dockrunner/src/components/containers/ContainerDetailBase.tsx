@@ -3,7 +3,9 @@ import { Terminal, Box as BoxIcon, Server, Activity, Copy } from 'lucide-react'
 import ContainerTabs from './ContainerTabs'
 import ContainerHeader from './ContainerHeader'
 import ContainerActions from './ContainerActions'
-import DockerCommandEditor from './DockerCommandEditor'
+import LaunchParamsEditor from './LaunchParamsEditor'
+import type { EnvRowData } from '../forms/EnvRow'
+import type { VolumeRowData } from '../forms/VolumeRow'
 import PortsList from './PortsList'
 import VolumesList from './VolumesList'
 import EnvConfigSelector from './EnvConfigSelector'
@@ -22,9 +24,18 @@ interface ContainerDetailBaseProps {
   envConfigs: EnvConfig[]
   envConfigId: string
   setEnvConfigId: (id: string) => void
-  displayedDockerCmd: string
-  editedDockerCmd: string | null
-  setEditedDockerCmd: (cmd: string | null) => void
+  generatedDockerCmd: string
+  paramEnv: EnvRowData[]
+  paramVolumes: VolumeRowData[]
+  paramRestart: string
+  paramsDirty: boolean
+  handleEnvChange: (index: number, patch: Partial<EnvRowData>) => void
+  handleEnvAdd: () => void
+  handleEnvRemove: (index: number) => void
+  handleVolumeChange: (index: number, patch: Partial<VolumeRowData>) => void
+  handleVolumeAdd: () => void
+  handleVolumeRemove: (index: number) => void
+  handleRestartChange: (policy: string) => void
   applyingCommand: boolean
   isBuilding: boolean
   followBuildLog: boolean
@@ -52,7 +63,7 @@ interface ContainerDetailBaseProps {
   verifyContainerStatus: () => Promise<void>
   handleDelete: () => Promise<void>
   handleRefresh: () => Promise<void>
-  applyEditedCommand: () => Promise<void>
+  applyLaunchParams: () => Promise<void>
   handleOp: (action: 'start' | 'stop' | 'restart') => Promise<void>
   handleCopyLogs: () => void
   showMessage: (ok: boolean, text: string) => void
@@ -77,9 +88,18 @@ export default function ContainerDetailBase({
   envConfigs,
   envConfigId,
   setEnvConfigId,
-  displayedDockerCmd,
-  editedDockerCmd,
-  setEditedDockerCmd,
+  generatedDockerCmd,
+  paramEnv,
+  paramVolumes,
+  paramRestart,
+  paramsDirty,
+  handleEnvChange,
+  handleEnvAdd,
+  handleEnvRemove,
+  handleVolumeChange,
+  handleVolumeAdd,
+  handleVolumeRemove,
+  handleRestartChange,
   applyingCommand,
   isBuilding,
   followBuildLog,
@@ -105,7 +125,7 @@ export default function ContainerDetailBase({
   verifyContainerStatus,
   handleDelete,
   handleRefresh,
-  applyEditedCommand,
+  applyLaunchParams,
   handleOp,
   handleCopyLogs,
   showMessage,
@@ -289,13 +309,23 @@ export default function ContainerDetailBase({
         <Stack spacing={2}>
           <Card>
             <CardContent>
-              <DockerCommandEditor
-                displayedDockerCmd={displayedDockerCmd}
-                editedDockerCmd={editedDockerCmd}
-                setEditedDockerCmd={setEditedDockerCmd}
-                applyingCommand={applyingCommand}
-                onApply={applyEditedCommand}
-                onCopy={() => copyText(displayedDockerCmd)}
+              <LaunchParamsEditor
+                spec={spec}
+                generatedDockerCmd={generatedDockerCmd}
+                envRows={paramEnv}
+                volumeRows={paramVolumes}
+                restartPolicy={paramRestart}
+                dirty={paramsDirty}
+                applying={applyingCommand}
+                onEnvChange={handleEnvChange}
+                onEnvAdd={handleEnvAdd}
+                onEnvRemove={handleEnvRemove}
+                onVolumeChange={handleVolumeChange}
+                onVolumeAdd={handleVolumeAdd}
+                onVolumeRemove={handleVolumeRemove}
+                onRestartChange={handleRestartChange}
+                onApply={() => { void applyLaunchParams() }}
+                onCopy={() => copyText(generatedDockerCmd)}
               />
               <EnvConfigSelector
                 configs={envConfigs}

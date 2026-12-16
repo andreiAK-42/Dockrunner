@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { useAgents } from './useAgents'
 import { usePorts } from './usePorts'
 import { useEnvConfigs } from './useEnvConfigs'
-import { checkRepository, fetchCheck } from '../api/containers'
+import { checkRepository, fetchCheck, fetchBusyPorts } from '../api/containers'
 import { fetchQuotas } from '../api/quotas'
 import { fetchPricing } from '../api/admin'
 import { createDeploymentRequest } from '../api/deploymentRequests'
@@ -183,7 +183,8 @@ export function useCreateApplication(): UseCreateApplicationReturn {
   const [rates, setRates] = useState<PricingRate[]>([])
 
   const { nodes } = useAgents()
-  const { ports: busyPorts, freeCount } = usePorts()
+  const { ports: ownPorts, freeCount } = usePorts()
+  const [nodeBusyPorts, setNodeBusyPorts] = useState<PortInfo[]>([])
   const [portsRange, setPortsRange] = useState({ min: DEFAULT_PORTS_MIN, max: DEFAULT_PORTS_MAX })
   const [suggestionSeed, setSuggestionSeed] = useState(0)
 
@@ -195,6 +196,33 @@ export function useCreateApplication(): UseCreateApplicationReturn {
     effectiveNodeId = selectedNodeId
   }
   const isReady = check?.status === 'ready'
+
+  // Занятые порты узла по ВСЕМ пользователям: usePorts видит только свои
+  // контейнеры, из-за чего фронт предлагал порт, занятый чужим приложением.
+  useEffect(() => {
+    if (!effectiveNodeId) return
+    let alive = true
+    fetchBusyPorts(effectiveNodeId)
+      .then((res) => {
+        if (!alive) return
+        setNodeBusyPorts(res.data.map((p) => ({
+          port: p.port,
+          used: true,
+          containerId: '',
+          containerName: p.app_name,
+          appName: p.app_name,
+          nodeId: effectiveNodeId,
+        })))
+      })
+      .catch(() => { /* останутся только свои порты */ })
+    return () => { alive = false }
+  }, [effectiveNodeId])
+
+  const busyPorts = useMemo(() => {
+    const seen = new Set(ownPorts.map((p) => `${p.nodeId}:${p.port}`))
+    const extra = nodeBusyPorts.filter((p) => p.nodeId === effectiveNodeId && !seen.has(`${p.nodeId}:${p.port}`))
+    return [...ownPorts, ...extra]
+  }, [ownPorts, nodeBusyPorts, effectiveNodeId])
 
   // Suggestions for port selection
   const suggestions = useMemo(() => {

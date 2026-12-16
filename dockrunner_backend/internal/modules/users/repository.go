@@ -114,7 +114,29 @@ func (r *Repository) SetPlan(ctx context.Context, id uuid.UUID, planID string, e
 	return err
 }
 
-func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
-	return err
+// DeleteCascade удаляет пользователя и все его записи в БД одной транзакцией.
+// Ресурсы на воркерах (контейнеры, тома, папки) сносятся отдельно через Cleaner.
+func (r *Repository) DeleteCascade(ctx context.Context, id uuid.UUID, login string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, sql := range []string{
+		`DELETE FROM containers WHERE owner_login = $1`,
+		`DELETE FROM volumes WHERE owner_login = $1`,
+		`DELETE FROM env_configs WHERE owner_login = $1`,
+		`DELETE FROM launch_requests WHERE owner_login = $1`,
+		`DELETE FROM balance_transactions WHERE owner_login = $1`,
+		`DELETE FROM database_users WHERE owner_login = $1`,
+		`DELETE FROM storage_usage WHERE owner_login = $1`,
+	} {
+		if _, err := tx.Exec(ctx, sql, login); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

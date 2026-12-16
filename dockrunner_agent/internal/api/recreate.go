@@ -3,14 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/docker/docker/api/types/network"
 
+	"dockrunner_agent/internal/config"
 	"dockrunner_agent/internal/docker"
+	"dockrunner_agent/internal/fsx"
 	"dockrunner_agent/internal/store"
 )
 
@@ -24,7 +25,6 @@ type RecreateRequest struct {
 	Volumes       []SpecVolume `json:"volumes"`
 	RestartPolicy string       `json:"restart_policy"`
 	Network       string       `json:"network"`
-	WorkingDir    string       `json:"working_dir"`
 }
 
 // storedPort — форма, в которой порты лежат в SQLite агента (как в deploy).
@@ -96,11 +96,6 @@ func (s *Server) handleContainerRecreate(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	// Validate working_dir
-	if err := validateWorkingDir(req.WorkingDir); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
 	requestedPorts := storedPorts(dep.Ports)
 	if req.Ports != nil {
 		requestedPorts = *req.Ports
@@ -115,15 +110,26 @@ func (s *Server) handleContainerRecreate(w http.ResponseWriter, r *http.Request)
 	}
 	vols := make([]docker.VolumeMount, 0, len(req.Volumes))
 	for _, v := range req.Volumes {
-		path := v.HostPath
-		if path == "" {
-			path = v.Name
-		}
-		if path == "" || v.ContainerPath == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "volume source and container path are required"})
+		if v.ContainerPath == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "volume container path is required"})
 			return
 		}
-		vols = append(vols, docker.VolumeMount{Name: path, Path: v.ContainerPath})
+		// Хостовые пути — только внутри workspace пользователя: иначе в
+		// контейнер можно смонтировать /etc или docker-сокет хоста.
+		if v.HostPath != "" {
+			abs, err := fsx.ResolveHostPath(s.cfg.Workspace, dep.Owner, v.HostPath)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			vols = append(vols, docker.VolumeMount{Name: hostPathForDaemon(s.cfg, abs), Path: v.ContainerPath})
+			continue
+		}
+		if !validVolumeName(v.Name) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad volume name"})
+			return
+		}
+		vols = append(vols, docker.VolumeMount{Name: v.Name, Path: v.ContainerPath})
 	}
 	// Entrypoint, Cmd, User are intentionally ignored - use image defaults
 	id, err := s.dock.Recreate(r.Context(), dep.Container, docker.RecreateSpec{
@@ -134,7 +140,6 @@ func (s *Server) handleContainerRecreate(w http.ResponseWriter, r *http.Request)
 		Volumes:       vols,
 		RestartPolicy: req.RestartPolicy,
 		Network:       req.Network,
-		WorkingDir:    req.WorkingDir,
 		DeploymentID:  dep.ID,
 		AppName:       dep.AppName,
 		Owner:         dep.Owner,
@@ -225,16 +230,32 @@ func (s *Server) allowedNetworks(ctx context.Context) (map[string]bool, error) {
 	return allowed, nil
 }
 
-// validateWorkingDir проверяет рабочий каталог контейнера. Путь применяется
-// только внутри контейнера, поэтому достаточно потребовать абсолютный путь:
-// белый список ломал валидные значения из образов (например, "/" у nginx).
-func validateWorkingDir(dir string) error {
-	if dir == "" {
-		return nil
+// hostPathForDaemon пересчитывает путь из ФС агента в путь хоста
+// (HOST_WORKSPACE_DIR), как это делает worker.toDaemonPath для деплоев.
+func hostPathForDaemon(cfg *config.Config, abs string) string {
+	if cfg.HostWorkspace == "" || cfg.HostWorkspace == cfg.Workspace {
+		return abs
 	}
-	clean := path.Clean(dir)
-	if !path.IsAbs(clean) {
-		return fmt.Errorf("working_dir must be an absolute path inside the container")
+	rel, err := filepath.Rel(cfg.Workspace, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return abs
 	}
-	return nil
+	return filepath.Join(cfg.HostWorkspace, rel)
+}
+
+// validVolumeName — имя именованного тома по правилам Docker:
+// [a-zA-Z0-9][a-zA-Z0-9_.-]*.
+func validVolumeName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case i > 0 && (r == '_' || r == '.' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return true
 }

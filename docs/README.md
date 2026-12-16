@@ -7,7 +7,7 @@ Dockrunner разворачивает студенческие ИТ-проект
 | Часть | Папка | Что делает |
 |---|---|---|
 | Веб-панель | `dockrunner` | React-интерфейс: приложения, домены, базы данных, уведомления, профиль |
-| Центральный сервер | `dockrunner_backend` | Go API: пользователи, JWT-токены, Postgres/VictoriaMetrics/VictoriaLogs, RabbitMQ |
+| Центральный сервер | `dockrunner_backend` | Go API: пользователи, JWT-токены, Postgres, RabbitMQ, журнал аудита |
 | Агент воркера | `dockrunner_agent` | Go-сервис на каждом сервере: запускает контейнеры, отдаёт логи, шлёт heartbeat |
 
 Схема связей:
@@ -19,7 +19,7 @@ Dockrunner разворачивает студенческие ИТ-проект
 
 ## Быстрый старт (демо без серверов)
 
-1. Инфраструктура (postgres, rabbitmq, victoria-metrics, victoria-logs):
+1. Инфраструктура (postgres, rabbitmq, beszel — метрики, dozzle — логи):
    `cp .env.example .env` → заполнить секреты → `docker compose -f docker-compose-services.yml up -d`.
 2. Бэкенд + панель (читают тот же `.env`):
    `docker compose up -d --build` → `http://localhost:8080/health`.

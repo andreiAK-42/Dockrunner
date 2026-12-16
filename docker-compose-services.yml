@@ -1,82 +1,95 @@
-# Инфраструктура центрального сервера: postgres + rabbitmq + victoria-metrics + victoria-logs.
-# Переменные читаются из .env в корне репозитория (см. .env.example):
-#   cp .env.example .env
+# Инфраструктура центрального сервера: postgres, rabbitmq, beszel (метрики), dozzle (логи).
 # Запуск: docker compose -f docker-compose-services.yml up -d
-
+# VictoriaLogs/VictoriaMetrics/Grafana/caddy удалены: метрики узлов — Beszel,
+# live-логи контейнеров — Dozzle, журнал действий — вкладка «Аудит» в панели.
 services:
   postgres:
-    image: postgres:15-alpine
-    container_name: postgres
-    restart: always
+    image: postgres:18
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-dockrunner}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
-      POSTGRES_DB: ${POSTGRES_DB:-dockrunner}
+      POSTGRES_USER: dockrunner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dockrunner}
+      POSTGRES_DB: dockrunner
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dockrunner"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
-    container_name: rabbitmq
-    restart: always
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-dockrunner}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?задайте RABBITMQ_DEFAULT_PASS в .env}
+      RABBITMQ_DEFAULT_USER: dockrunner
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-dockrunner}
     ports:
-      - "5672:5672"   # Порт для подключения приложений
-      - "15672:15672" # Панель управления (Management UI)
+      - "5672:5672"
+      - "15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
-    labels:
-      com.datadoghq.ad.logs: '[{"source": "rabbitmq", "service": "rabbitmq"}]'
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
 
-  victorialogs:
-    image: docker.io/victoriametrics/victoria-logs:v1.53.0
+  # Beszel hub: метрики серверов и контейнеров, история, алерты.
+  # Воркеры подключаются агентами (docker-compose-services-agent.yml).
+  beszel:
+    image: henrygd/beszel:latest
     restart: unless-stopped
-    command:
-      - "-storageDataPath=/victoria-logs-data"
-      - "-retentionPeriod=${RETENTION:-30d}"
-    ports:
-      - "127.0.0.1:9428:9428"
-    volumes:
-      - vl-data:/victoria-logs-data
-
-  victoria-metrics:
-    image: victoriametrics/victoria-metrics:latest
-    container_name: victoria-metrics
-    ports:
-      - "8428:8428"
-    volumes:
-      - vm-data:/victoria-metrics-data
-    command:
-      - "-storageDataPath=/victoria-metrics-data"
-      - "-retentionPeriod=30d"
-      - "-selfScrapeInterval=30s"
-    restart: always
-
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    depends_on:
-      - victorialogs
     environment:
-      DOMAIN: ${DOMAIN:-example.com}
-      TOKEN: ${VICTORIA_TOKEN:-}
+      APP_URL: ${BESZEL_APP_URL:-http://localhost:8090}
     ports:
-      - "80:80"
-      - "443:443"
+      - "8090:8090"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-  
+      - beszel_data:/beszel_data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # Dozzle: live-логи контейнеров центрального сервера и воркеров (агенты Dozzle).
+  # DOZZLE_REMOTE_AGENT — список агентов воркеров: host:7007|имя, через запятую.
+  # Аутентификация: DOZZLE_AUTH_PROVIDER=simple + users.yml в /data
+  # (сгенерировать: docker run --rm amir20/dozzle generate admin --password <пароль>).
+  # Порт 7007 агентов НЕ должен быть доступен из интернета.
+  dozzle:
+    image: amir20/dozzle:latest
+    restart: unless-stopped
+    environment:
+      DOZZLE_REMOTE_AGENT: ${DOZZLE_REMOTE_AGENT:-}
+      DOZZLE_AUTH_PROVIDER: ${DOZZLE_AUTH_PROVIDER:-simple}
+      DOZZLE_ENABLE_SHELL: "false"
+      DOZZLE_ENABLE_ACTIONS: "false"
+    ports:
+      - "8081:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - dozzle_data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
 volumes:
-  pgdata:
+  postgres_data:
   rabbitmq_data:
-  vl-data:
-  vm-data:
-  caddy-data:
-  caddy-config:
+  beszel_data:
+  dozzle_data:

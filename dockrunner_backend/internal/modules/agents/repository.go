@@ -173,6 +173,18 @@ func (r *Repository) ReplaceStorage(ctx context.Context, agentID string, rows []
 	return nil
 }
 
+// AddDailyMetrics накапливает суточный агрегат CPU/RAM кластера из heartbeat'ов.
+func (r *Repository) AddDailyMetrics(ctx context.Context, cpuPercent, ramPercent float64) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO cluster_metrics_daily (day, cpu_sum, ram_sum, samples)
+		VALUES (CURRENT_DATE, $1, $2, 1)
+		ON CONFLICT (day) DO UPDATE SET
+			cpu_sum = cluster_metrics_daily.cpu_sum + EXCLUDED.cpu_sum,
+			ram_sum = cluster_metrics_daily.ram_sum + EXCLUDED.ram_sum,
+			samples = cluster_metrics_daily.samples + 1`, cpuPercent, ramPercent)
+	return err
+}
+
 func (r *Repository) UserTotals(ctx context.Context, owner string) (float64, float64, error) {
 	var containers, files float64
 	err := r.pool.QueryRow(ctx, `SELECT coalesce(sum(containers_gb), 0), coalesce(sum(files_gb), 0)

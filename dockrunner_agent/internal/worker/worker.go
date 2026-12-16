@@ -248,10 +248,14 @@ func (h *Handler) Handle(ctx context.Context, msg amqp.Delivery) error {
 		return h.restart(ctx, task)
 	case "remove":
 		return h.remove(ctx, task)
+	case "user_cleanup":
+		return h.userCleanup(ctx, task)
 	case "volume.remove":
 		return h.volumeRemove(ctx, task)
 	case "refresh":
 		return h.refresh(ctx, task)
+	case "recreate":
+		return h.recreate(ctx, task)
 	case "files.list", "files.mkdir", "files.upload", "files.download", "files.delete":
 		return h.replyFiles(ctx, msg, task)
 	default:

@@ -174,7 +174,10 @@ func (c *Client) Recreate(ctx context.Context, id string, spec RecreateSpec) (st
 	// Keep original Entrypoint, Cmd, User from the container - not user-controllable for security
 	cfg.Image = spec.Image
 	cfg.Env = mapToEnv(spec.Env)
-	cfg.WorkingDir = spec.WorkingDir
+	// Пустой working_dir не затирает каталог из образа.
+	if spec.WorkingDir != "" {
+		cfg.WorkingDir = spec.WorkingDir
+	}
 	// Копируем метки, чтобы не менять info.Config, и обновляем служебные:
 	// пересозданный контейнер должен находиться по метке деплоя/приложения.
 	labels := make(map[string]string, len(cfg.Labels)+3)

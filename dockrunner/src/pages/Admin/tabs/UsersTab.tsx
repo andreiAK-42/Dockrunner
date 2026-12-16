@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Box, Button, Stack, Typography, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControl, InputLabel, Select, MenuItem, Card } from '@mui/material'
-import { Plus, Ban, CheckCircle2, Crown, KeyRound } from 'lucide-react'
+import { Plus, Ban, CheckCircle2, Crown, KeyRound, Trash2 } from 'lucide-react'
 import { createAdminUser, setUserBlocked, setUserPassword, setUserPlan } from '../../../api/admin'
 import type { AdminUser, TariffPlan } from '../../../api/admin'
+import { deleteUser } from '../../../api/users'
 import { useAuth } from '../../../auth/AuthContext'
 import { formatExpiry, planName, todayPlusYear } from '../helpers'
 import styles from '../Admin.module.scss'
@@ -33,6 +34,10 @@ export default function UsersTab({ users, plans, onChanged, onError }: UsersTabP
   const [passwordUserId, setPasswordUserId] = useState('')
   const [passwordUserLogin, setPasswordUserLogin] = useState('')
   const [newPassword, setNewPassword] = useState('')
+
+  const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null)
+  const [deleteConfirmLogin, setDeleteConfirmLogin] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
 
   const canManageUser = (user: AdminUser) => {
     if (user.isSuperuser) {
@@ -101,6 +106,23 @@ export default function UsersTab({ users, plans, onChanged, onError }: UsersTabP
       .catch((e) => onError(e instanceof Error ? e.message : 'Не удалось сменить пароль'))
   }
 
+  const openDeleteDialog = (user: AdminUser) => {
+    setDeleteTarget(user)
+    setDeleteConfirmLogin('')
+  }
+
+  const handleDeleteUser = () => {
+    if (!deleteTarget || deleteConfirmLogin.trim() !== deleteTarget.login) return
+    setDeleteBusy(true)
+    deleteUser(deleteTarget.id)
+      .then(() => {
+        setDeleteTarget(null)
+        onChanged()
+      })
+      .catch((e) => onError(e instanceof Error ? e.message : 'Не удалось удалить пользователя'))
+      .finally(() => setDeleteBusy(false))
+  }
+
   return (
     <>
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
@@ -137,6 +159,9 @@ export default function UsersTab({ users, plans, onChanged, onError }: UsersTabP
                         <Button size="small" startIcon={<KeyRound size={14} />} disabled={!manageable} title={manageable ? 'Сменить пароль' : 'Пароли администраторов меняет только главный'} onClick={() => openPasswordDialog(adminUser)}>Пароль</Button>
                         <Button size="small" color={adminUser.blocked ? 'success' : 'error'} startIcon={adminUser.blocked ? <CheckCircle2 size={14} /> : <Ban size={14} />} disabled={blockDisabled} title={blockHint} onClick={() => handleBlock(adminUser)}>
                           {adminUser.blocked ? 'Разблокировать' : 'Заблокировать'}
+                        </Button>
+                        <Button size="small" color="error" startIcon={<Trash2 size={14} />} disabled={!manageable || adminUser.isSuperuser} title={adminUser.isSuperuser ? 'Главного администратора удалить нельзя' : 'Удалить пользователя и все его ресурсы'} onClick={() => openDeleteDialog(adminUser)}>
+                          Удалить
                         </Button>
                       </Stack>
                     </TableCell>
@@ -206,6 +231,33 @@ export default function UsersTab({ users, plans, onChanged, onError }: UsersTabP
         <DialogActions>
           <Button onClick={() => setPasswordOpen(false)}>Отмена</Button>
           <Button variant="contained" disabled={newPassword.length < 6} onClick={handleSavePassword}>Сохранить</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!deleteTarget} onClose={() => setDeleteTarget(null)} fullWidth maxWidth="xs">
+        <DialogTitle>Удалить пользователя {deleteTarget?.login}?</DialogTitle>
+        <DialogContent>
+          <Stack className={styles.dialogContent}>
+            <Typography variant="body2" color="error">
+              Действие необратимо. Будут удалены: контейнеры и тома пользователя на всех узлах,
+              его файлы (папка workspace), env-конфиги, заявки, история баланса, учётки баз данных
+              и сама учётная запись.
+            </Typography>
+            <TextField
+              label={`Введите логин «${deleteTarget?.login}» для подтверждения`}
+              value={deleteConfirmLogin}
+              onChange={(e) => setDeleteConfirmLogin(e.target.value)}
+              autoFocus
+              fullWidth
+              sx={{ mt: 1 }}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>Отмена</Button>
+          <Button variant="contained" color="error" disabled={deleteBusy || deleteConfirmLogin.trim() !== deleteTarget?.login} onClick={handleDeleteUser}>
+            {deleteBusy ? 'Удаление…' : 'Удалить навсегда'}
+          </Button>
         </DialogActions>
       </Dialog>
     </>

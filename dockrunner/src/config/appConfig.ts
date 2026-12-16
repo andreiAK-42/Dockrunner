@@ -4,6 +4,6 @@ export const APP_VERSION = 'v0.5.0'
 
 export const APP_COPYRIGHT = 'GitOps-технологии'
 
-export const VICTORIA_LOGS_URL = import.meta.env.VITE_VICTORIA_LOGS_URL || 'http://localhost:9428'
+export const BESZEL_URL = import.meta.env.VITE_BESZEL_URL || 'http://localhost:8090'
 
-export const VICTORIA_METRICS_URL = import.meta.env.VITE_VICTORIA_METRICS_URL || 'http://localhost:8428'
+export const DOZZLE_URL = import.meta.env.VITE_DOZZLE_URL || 'http://localhost:8081'

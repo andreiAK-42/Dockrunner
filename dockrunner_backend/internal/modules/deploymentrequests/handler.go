@@ -85,6 +85,17 @@ func (h *Handler) Create(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
+	// Безопасность: запуск только из git-репозитория. Произвольный образ,
+	// entrypoint/cmd и имя контейнера пользователю недоступны.
+	if req.Image != "" {
+		response.BadRequest(c, "запуск из произвольного образа запрещён — укажите git-репозиторий")
+		return
+	}
+	if req.RepoURL == "" {
+		response.BadRequest(c, "repo_url is required")
+		return
+	}
+	req.ContainerName = "" // имя контейнера генерирует агент
 	applyDefaults(&req)
 
 	owner := c.GetString("login")

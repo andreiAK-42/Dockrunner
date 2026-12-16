@@ -183,9 +183,23 @@ func (h *Handler) remove(ctx context.Context, task Task) error {
 		}
 		return err
 	}
-	removeErr := h.dock.Remove(ctx, dep.Container)
-	if task.RemoveVolumes {
-		removeErr = h.dock.RemoveWithVolumes(ctx, dep.Container)
+	// Запись могла остаться от неудачного деплоя без container id, а сам
+	// контейнер — удалён вручную (Portainer/docker). Ищем по метке/имени;
+	// отсутствие контейнера считаем успехом — цель удаления достигнута.
+	containerID := dep.Container
+	if containerID == "" {
+		containerID, _ = h.dock.FindIDByLabels(ctx, map[string]string{docker.LabelDeployment: task.DeploymentID})
+		if containerID == "" {
+			containerID, _ = h.dock.FindIDBySuffix(ctx, "-"+store.ShortID(task.DeploymentID))
+		}
+	}
+	var removeErr error
+	if containerID != "" {
+		if task.RemoveVolumes {
+			removeErr = h.dock.RemoveWithVolumes(ctx, containerID)
+		} else {
+			removeErr = h.dock.Remove(ctx, containerID)
+		}
 	}
 	if removeErr != nil && !docker.IsMissing(removeErr) {
 		h.logger.Warn("remove failed", "deployment", task.DeploymentID, "error", removeErr)
@@ -201,7 +215,7 @@ func (h *Handler) remove(ctx context.Context, task Task) error {
 	h.removeMu.Unlock()
 
 	if h.onStopped != nil {
-		h.onStopped(dep.Container)
+		h.onStopped(containerID)
 	}
 	// Терминальное событие обязано уйти — иначе централь хранит запись
 	// и держит операционный замок до TTL.

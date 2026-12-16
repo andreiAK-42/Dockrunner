@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,7 @@ type ContainerStore interface {
 	ListContainers(ctx context.Context) ([]admin.ContainerRecord, error)
 	SetContainerStatus(ctx context.Context, id, status string) error
 	UpsertContainer(ctx context.Context, c admin.ContainerRecord) error
+	DeleteContainer(ctx context.Context, id string) error
 }
 
 // PortsPolicy is the allowed host-port range for user containers.
@@ -166,6 +168,27 @@ func (s *Service) busyPortsByNode(ctx context.Context, nodeID string) (map[int]s
 		}
 	}
 	return busy, nil
+}
+
+// BusyPort — занятый host-порт узла (по всем пользователям).
+type BusyPort struct {
+	Port    int    `json:"port"`
+	AppName string `json:"app_name"`
+}
+
+// BusyPorts отдаёт занятые порты узла, чтобы фронт не предлагал их пользователю.
+// Чужие login'ы не раскрываются — только порт и имя приложения.
+func (s *Service) BusyPorts(ctx context.Context, nodeID string) ([]BusyPort, error) {
+	busy, err := s.busyPortsByNode(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BusyPort, 0, len(busy))
+	for port, app := range busy {
+		out = append(out, BusyPort{Port: port, AppName: app})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	return out, nil
 }
 
 // checkPorts validates the host-port range and busy ports on the node.
@@ -442,7 +465,28 @@ func (s *Service) RecreateContainer(ctx context.Context, owner, id string, spec 
 	if updated.Image != "" && rec.Image != "" && updated.Image != rec.Image {
 		return nil, errors.New("образ запущенного контейнера изменить нельзя — используйте обновление")
 	}
-	responseBody, err := s.agentPost(ctx, rec.NodeID, "/containers/"+id+"/recreate", spec)
+	// Whitelist: пользователь меняет только env, тома и restart_policy.
+	// Остальное берётся из записи; entrypoint/cmd/user/network/working_dir
+	// не принимаются ни в каком виде.
+	env := rec.Env
+	if _, provided := spec["env"]; provided {
+		env = updated.Env
+	}
+	vols := rec.Volumes
+	if _, provided := spec["volumes"]; provided {
+		vols = updated.Volumes
+	}
+	restart := rec.RestartPolicy
+	if updated.RestartPolicy != "" {
+		restart = updated.RestartPolicy
+	}
+	sanitized := map[string]any{
+		"image":          rec.Image,
+		"env":            env,
+		"volumes":        vols,
+		"restart_policy": restart,
+	}
+	responseBody, err := s.agentPost(ctx, rec.NodeID, "/containers/"+id+"/recreate", sanitized)
 	if err != nil {
 		return nil, err
 	}
@@ -845,9 +889,15 @@ func (s *Service) Run(ctx context.Context, owner string, in RunInput) (string, e
 	if s.queue == nil {
 		return "", ErrNoQueue
 	}
-	if in.RepoURL == "" && in.Image == "" {
-		return "", errors.New("repo_url or image is required")
+	// Безопасность: только git-репозиторий. Произвольный образ и имя контейнера
+	// пользователю недоступны — имя генерирует агент из app_name + id деплоя.
+	if in.Image != "" {
+		return "", errors.New("запуск из произвольного образа запрещён — только git-репозиторий")
 	}
+	if in.RepoURL == "" {
+		return "", errors.New("repo_url is required")
+	}
+	in.ContainerName = ""
 	if err := s.requireOnlineNode(ctx, in.NodeID); err != nil {
 		return "", err
 	}
@@ -1072,6 +1122,88 @@ func (s *Service) RemoveDeployment(ctx context.Context, owner, parentID string) 
 	}
 	if !matched {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// ForceRemoveByID deletes the central record when the container is already
+// gone from the node (removed manually via Portainer/docker) or the node is
+// offline. A live container on an online node is refused — use RemoveByID.
+// The remove task is still published best-effort so a returning node cleans up.
+func (s *Service) ForceRemoveByID(ctx context.Context, owner, id string) error {
+	rec, err := s.store.GetContainer(ctx, id)
+	if err != nil {
+		return ErrNotFound
+	}
+	if rec.OwnerLogin != "" && rec.OwnerLogin != owner {
+		return ErrNotFound
+	}
+	if s.requireOnlineNode(ctx, rec.NodeID) == nil {
+		appQuery := "?app_name=" + url.QueryEscape(rec.AppName) + "&owner=" + url.QueryEscape(rec.OwnerLogin)
+		for _, agentID := range s.agentContainerIDs(ctx, rec) {
+			if _, reqErr := s.agentGet(ctx, rec.NodeID, "/containers/"+agentID+"/spec"+appQuery); reqErr == nil {
+				return errors.New("контейнер ещё существует на узле — используйте обычное удаление")
+			} else if !agentNotFound(reqErr) {
+				return reqErr
+			}
+		}
+	}
+	s.publishRemoveTask(ctx, rec, false)
+	if err := s.store.DeleteContainer(ctx, id); err != nil {
+		return err
+	}
+	s.hub.Emit("container.updated", realtime.TopicContainers, rec.OwnerLogin, map[string]any{
+		"id": rec.ID, "app_id": rec.AppID, "app_name": rec.AppName,
+		"owner_login": rec.OwnerLogin, "image": rec.Image, "node_id": rec.NodeID,
+		"removed": true,
+	})
+	return nil
+}
+
+// publishRemoveTask отправляет агенту задачу удаления без проверок онлайн-статуса
+// и операционного замка: очередь сохранит задачу для офлайн-узла. Ошибка публикации
+// только логируется — запись в центре всё равно должна исчезнуть.
+func (s *Service) publishRemoveTask(ctx context.Context, rec *admin.ContainerRecord, removeVolumes bool) {
+	if s.queue == nil {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"type":           "remove",
+		"deployment_id":  rec.ID,
+		"app_id":         rec.AppID,
+		"app_name":       rec.AppName,
+		"owner":          rec.OwnerLogin,
+		"remove_volumes": removeVolumes,
+	})
+	if err := s.queue.Publish(ctx, "agent."+rec.NodeID, body); err != nil {
+		s.logger.Warn("remove task not published", zap.String("deployment", rec.ID), zap.Error(err))
+	}
+}
+
+// CleanupUser готовит узловую зачистку при удалении пользователя: задачи на
+// удаление всех его контейнеров вместе с томами и задачу user_cleanup каждому
+// известному агенту (папки workspace и осиротевшие контейнеры). Записи в БД
+// удаляет каскад users.Repository — события агентов придут позже и станут no-op.
+func (s *Service) CleanupUser(ctx context.Context, owner string) error {
+	recs, err := s.store.ListByOwner(ctx, owner)
+	if err != nil {
+		return err
+	}
+	for i := range recs {
+		s.publishRemoveTask(ctx, &recs[i], true)
+	}
+	if s.queue == nil {
+		return nil
+	}
+	nodes, err := s.agents.List(ctx)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"type": "user_cleanup", "owner": owner})
+	for _, node := range nodes {
+		if err := s.queue.Publish(ctx, "agent."+node.ID, body); err != nil {
+			s.logger.Warn("user_cleanup task not published", zap.String("node", node.ID), zap.String("owner", owner), zap.Error(err))
+		}
 	}
 	return nil
 }
@@ -1348,8 +1480,12 @@ func (s *Service) RequestContainerUpdate(ctx context.Context, owner, deploymentI
 	// Build services JSON (empty for updates)
 	servicesJSON := "[]"
 
-	// Get restart_policy (default to "unless-stopped" if not specified)
-	restartPolicy := getOrDefaultString(params, "restart_policy", "unless-stopped")
+	// Whitelist заявки на обновление: env, тома, restart_policy. Ресурсы и
+	// образ/порты/имя не меняются заявкой — только админом через /admin/params.
+	restartPolicy := getOrDefaultString(params, "restart_policy", rec.RestartPolicy)
+	if restartPolicy == "" {
+		restartPolicy = "unless-stopped"
+	}
 
 	// Insert into launch_requests table
 	_, err = s.store.(*admin.Repository).Pool().Exec(ctx, `
@@ -1363,9 +1499,9 @@ func (s *Service) RequestContainerUpdate(ctx context.Context, owner, deploymentI
 		string(portsJSON),
 		string(volumesJSON),
 		string(envJSON),
-		getOrDefaultFloat64(params, "cpu_cores", rec.CPUCores),
-		getOrDefaultFloat64(params, "memory_gb", rec.MemoryGB),
-		getOrDefaultFloat64(params, "disk_gb", rec.DiskGB),
+		rec.CPUCores,
+		rec.MemoryGB,
+		rec.DiskGB,
 		0,  // duration_hours not applicable for updates
 		"", // branch empty for updates
 		servicesJSON,

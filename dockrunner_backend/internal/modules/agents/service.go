@@ -104,8 +104,15 @@ func (s *Service) Heartbeat(ctx context.Context, in HeartbeatInput) error {
 	}); err != nil {
 		return err
 	}
-	// Метрики узла агент пишет сам напрямую в VictoriaMetrics —
-	// здесь heartbeat только обновляет Postgres.
+	// Суточный агрегат CPU/RAM кластера для графика overview: копится из
+	// heartbeat'ов в Postgres (заменил чтение из VictoriaMetrics).
+	ramPercent := 0.0
+	if in.MemTotalGB > 0 {
+		ramPercent = in.MemUsedGB / in.MemTotalGB * 100
+	}
+	if err := s.repo.AddDailyMetrics(ctx, in.CPUPercent, ramPercent); err != nil {
+		s.logger.Warn("daily metrics aggregate failed", zap.Error(err))
+	}
 	return s.repo.ReplaceStorage(ctx, id, in.Storage)
 }
 

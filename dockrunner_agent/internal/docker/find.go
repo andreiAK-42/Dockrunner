@@ -82,6 +82,21 @@ func (c *Client) FindIDByLabels(ctx context.Context, labels map[string]string) (
 	return list[0].ID, nil
 }
 
+// FindIDsByOwner возвращает id всех контейнеров (включая остановленные)
+// с меткой владельца. Используется при полной зачистке удалённого пользователя.
+func (c *Client) FindIDsByOwner(ctx context.Context, owner string) ([]string, error) {
+	args := filters.NewArgs(filters.Arg("label", LabelOwner+"="+owner))
+	list, err := c.cli.ContainerList(ctx, container.ListOptions{All: true, Filters: args})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		ids = append(ids, item.ID)
+	}
+	return ids, nil
+}
+
 // FindIDByApp находит контейнер приложения, даже если id деплоя уже другой:
 // повторный деплой мог не дойти до создания контейнера, а старый контейнер
 // приложения продолжает работать. Ищем по метке dockrunner.app, затем по

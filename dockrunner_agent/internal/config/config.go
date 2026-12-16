@@ -30,10 +30,6 @@ type Config struct {
 	Port      string
 	Heartbeat time.Duration
 	AgentIP   string
-
-	VictoriaMetricsURL string
-	VictoriaLogsURL    string
-	VictoriaToken      string
 }
 
 // Load загружает конфигурацию из .env и переменных окружения.
@@ -75,10 +71,6 @@ func Load() (*Config, error) {
 			cfg.Heartbeat = time.Duration(seconds) * time.Second
 		}
 	}
-
-	cfg.VictoriaMetricsURL = getEnv("VICTORIA_METRICS_URL")
-	cfg.VictoriaLogsURL = getEnv("VICTORIA_LOGS_URL")
-	cfg.VictoriaToken = getEnv("VICTORIA_TOKEN")
 
 	return &cfg, nil
 }

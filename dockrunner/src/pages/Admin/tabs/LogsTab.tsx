@@ -1,63 +1,32 @@
-import { Box, Card, CardContent, Stack, Typography, Button, Grid } from '@mui/material'
-import { ExternalLink, Terminal, Activity } from 'lucide-react'
-import { VICTORIA_LOGS_URL, VICTORIA_METRICS_URL } from '../../../config/appConfig'
-import styles from '../Admin.module.scss'
+import { Box, Button, Card, CardContent, Grid, Stack, Typography } from '@mui/material'
+import { Activity, ExternalLink, ScrollText, Terminal } from 'lucide-react'
+import { BESZEL_URL, DOZZLE_URL } from '../../../config/appConfig'
 
-interface LogServiceCardProps {
+interface ServiceCardProps {
   title: string
   description: string
   url: string
   icon: React.ReactNode
-  color: string
 }
 
-function LogServiceCard({ title, description, url, icon, color }: LogServiceCardProps) {
-  const handleOpen = () => {
-    window.open(url, '_blank', 'noopener,noreferrer')
-  }
-
+function ServiceCard({ title, description, url, icon }: ServiceCardProps) {
   return (
-    <Card sx={{ height: '100%', border: `2px solid ${color}40`, transition: 'all 0.2s', '&:hover': { borderColor: color, boxShadow: `0 4px 20px ${color}30` } }}>
-      <CardContent sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mb: 2 }}>
-          <Box
-            sx={{
-              p: 1.5,
-              borderRadius: 2,
-              bgcolor: `${color}20`,
-              color: color,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {icon}
-          </Box>
-          <Box sx={{ flexGrow: 1 }}>
-            <Typography variant="h6" sx={{ fontWeight: 700, mb: 0.5 }}>{title}</Typography>
-            <Typography variant="body2" color="text.secondary">{description}</Typography>
-          </Box>
+    <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <CardContent sx={{ flexGrow: 1 }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1 }}>
+          {icon}
+          <Typography variant="h6">{title}</Typography>
         </Stack>
-
-        
-
-        <Box sx={{ mt: 'auto' }}>
-          <Button
-            variant="contained"
-            startIcon={<ExternalLink size={16} />}
-            fullWidth
-            onClick={handleOpen}
-            sx={{
-              borderRadius: 2,
-              py: 1.2,
-              fontWeight: 600,
-              bgcolor: color,
-              '&:hover': { opacity: 0.9 },
-            }}
-          >
-            Открыть Web UI
-          </Button>
-        </Box>
+        <Typography color="text.secondary" sx={{ mb: 2 }}>{description}</Typography>
+        <Button
+          variant="contained"
+          startIcon={<ExternalLink size={16} />}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Открыть Web UI
+        </Button>
       </CardContent>
     </Card>
   )
@@ -65,31 +34,38 @@ function LogServiceCard({ title, description, url, icon, color }: LogServiceCard
 
 export default function LogsTab() {
   return (
-    <Box className={styles.page}>
-      <Box className={styles.header}>
-        <Box>
-          <Typography variant="h4" className={styles.header__title}>Логи и метрики</Typography>
-          <Typography color="text.secondary">Доступ к веб-интерфейсам VictoriaLogs и VictoriaMetrics для просмотра логов и метрик кластера.</Typography>
-        </Box>
-      </Box>
+    <Box>
+      <Stack spacing={1} sx={{ mb: 3 }}>
+        <Typography variant="h5" sx={{ fontWeight: 700 }}>Мониторинг и логи</Typography>
+        <Typography color="text.secondary">
+          Метрики серверов и контейнеров — Beszel, live-логи контейнеров — Dozzle.
+          Кто входил в систему и что делал — вкладка «Аудит».
+        </Typography>
+      </Stack>
 
-      <Grid container spacing={3} sx={{ mt: 2 }}>
+      <Grid container spacing={3}>
         <Grid size={{ xs: 12, md: 6 }}>
-          <LogServiceCard
-            title="VictoriaLogs"
-            description="Централизованное хранение и поиск логов всех контейнеров и сервисов."
-            url={VICTORIA_LOGS_URL}
-            icon={<Terminal size={24} />}
-            color="#e67e22"
+          <ServiceCard
+            title="Beszel"
+            description="Метрики серверов: CPU, RAM, диск, сеть, статистика Docker-контейнеров, история и алерты."
+            url={BESZEL_URL}
+            icon={<Activity size={24} color="#1976d2" />}
           />
         </Grid>
         <Grid size={{ xs: 12, md: 6 }}>
-          <LogServiceCard
-            title="VictoriaMetrics"
-            description="Высокопроизводительная система мониторинга и алертинга."
-            url={VICTORIA_METRICS_URL}
-            icon={<Activity size={24} />}
-            color="#27ae60"
+          <ServiceCard
+            title="Dozzle"
+            description="Live-логи контейнеров всех узлов в реальном времени, поиск и просмотр по нескольким хостам."
+            url={DOZZLE_URL}
+            icon={<Terminal size={24} color="#2e7d32" />}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <ServiceCard
+            title="Аудит"
+            description="Журнал действий пользователей: входы, операции с контейнерами, админ-действия. Открывается в соседней вкладке."
+            url="#audit"
+            icon={<ScrollText size={24} color="#ed6c02" />}
           />
         </Grid>
       </Grid>

@@ -96,6 +96,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) error 
 	migrateAgentHardware(ctx, pool, logger)
 	migrateLaunchRequestServices(ctx, pool, logger)
 	createDatabaseUsersTable(ctx, pool, logger)
+	createAuditEventsTable(ctx, pool, logger)
+	createClusterMetricsDailyTable(ctx, pool, logger)
 
 	return nil
 }
@@ -337,6 +339,36 @@ func migrateAgentHardware(ctx context.Context, pool *pgxpool.Pool, logger *zap.L
 
 func migrateLaunchRequestServices(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
 	// Columns are now added in createLaunchRequestsTable. Keep as no-op for existing migrations.
+}
+
+func createClusterMetricsDailyTable(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
+	execQuiet(ctx, pool, logger, "failed to create cluster_metrics_daily table", `
+		CREATE TABLE IF NOT EXISTS cluster_metrics_daily (
+			day DATE PRIMARY KEY,
+			cpu_sum DOUBLE PRECISION NOT NULL DEFAULT 0,
+			ram_sum DOUBLE PRECISION NOT NULL DEFAULT 0,
+			samples INT NOT NULL DEFAULT 0
+		);
+	`)
+}
+
+func createAuditEventsTable(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
+	execQuiet(ctx, pool, logger, "failed to create audit_events table", `
+		CREATE TABLE IF NOT EXISTS audit_events (
+			id UUID PRIMARY KEY,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			actor_login TEXT NOT NULL DEFAULT '',
+			actor_ip TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT '',
+			action TEXT NOT NULL,
+			target_type TEXT NOT NULL DEFAULT '',
+			target_id TEXT NOT NULL DEFAULT '',
+			details TEXT NOT NULL DEFAULT '{}',
+			success BOOLEAN NOT NULL DEFAULT TRUE
+		);
+	`)
+	execQuiet(ctx, pool, logger, "failed to index audit_events actor", `CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor_login)`)
+	execQuiet(ctx, pool, logger, "failed to index audit_events created", `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`)
 }
 
 func createDatabaseUsersTable(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {

@@ -108,6 +108,9 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (string, str
 	if err != nil || user == nil {
 		return "", "", ErrInvalidCredentials
 	}
+	if user.Blocked {
+		return "", "", ErrBlocked
+	}
 	access, err := s.tokenMgr.GenerateAccess(user.ID.String(), user.Login, user.Role)
 	if err != nil {
 		return "", "", err
