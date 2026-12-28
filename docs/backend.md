@@ -72,10 +72,23 @@ go run ./cmd           # main-пакет лежит в cmd/ (cmd/main.go)
 
 ## Первый вход
 
-При старте бэкенд идемпотентно создаёт в Keycloak главного админа из `.env
-(`ADMIN_LOGIN`/`ADMIN_PASSWORD`, роли `admin`+`superuser`). Вход — через страницу
-Keycloak (`VITE_KEYCLOAK_URL`), не через форму панели. Поменяйте пароль после
-первого входа. Заблокированные (enabled=false) получают 403 на запросах.
+При старте бэкенд идемпотентно создаёт в Keycloak главного админа из `.env`
+(`ADMIN_LOGIN`/`ADMIN_PASSWORD`, роли `admin`+`superuser`). Если Keycloak ещё не
+готов или `KEYCLOAK_URL` недоступен, попытки повторяются в фоне (backoff до 1 мин).
+Для этого бэкенд сначала получает токен master-админа Keycloak через
+`KEYCLOAK_ADMIN`/`KEYCLOAK_ADMIN_PASSWORD` (это отдельная учётка bootstrap-админа
+Keycloak, а не `ADMIN_LOGIN`). Вход — через страницу Keycloak (`VITE_KEYCLOAK_URL`),
+не через форму панели. Поменяйте пароль после первого входа. Заблокированные
+(enabled=false) получают 403 на запросах.
+
+Диагностика `keycloak admin token: 405`: запрос `POST /realms/master/protocol/openid-connect/token`
+не дошёл до Keycloak как POST. Обычно это значит, что `KEYCLOAK_URL` указывает не
+на Keycloak (например, на nginx панели) или Keycloak отвечает редиректом на
+другой хост из-за несовпадения с `KEYCLOAK_PUBLIC_URL`/`KC_HOSTNAME` (Go следует
+за 302 и меняет POST на GET → 405). Проверьте из контейнера бэкенда:
+`docker compose exec backend wget -S -O- --post-data='client_id=admin-cli&grant_type=password&username=admin&password=...' $KEYCLOAK_URL/realms/master/protocol/openid-connect/token`.
+`KEYCLOAK_URL` в `.env` должен вести на Keycloak без редиректа (на проде удобнее
+всего тот же публичный адрес, что и `KEYCLOAK_PUBLIC_URL`).
 
 Миграция при обновлении копирует балансы из `users.balance` в таблицу `balances`
 и сносит `users`. Старые локальные учётки не переносятся: главный админ

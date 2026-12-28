@@ -31,7 +31,7 @@ func (r *Repository) QueryClusterDaily(ctx context.Context, days int) ([]DailyPo
 	rows, err := r.pool.Query(ctx, `
 		SELECT to_char(day, 'DD.MM'), cpu_sum / samples, ram_sum / samples
 		FROM cluster_metrics_daily
-		WHERE day >= CURRENT_DATE - $1 AND samples > 0
+		WHERE day >= CURRENT_DATE - ($1::int) AND samples > 0
 		ORDER BY day`, days)
 	if err != nil {
 		return nil, err

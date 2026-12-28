@@ -70,7 +70,9 @@ func (a *Admin) adminToken() (string, error) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("keycloak admin token: %d", res.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+		return "", fmt.Errorf("keycloak admin token: %d (url: %s, body: %s)",
+			res.StatusCode, res.Request.URL.String(), strings.TrimSpace(string(body)))
 	}
 	var tok struct {
 		AccessToken string `json:"access_token"`

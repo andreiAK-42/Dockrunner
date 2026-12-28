@@ -64,6 +64,9 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8082}
       KC_HTTP_ENABLED: "true"
+      # За обратным прокси (nginx/Caddy с TLS): доверять X-Forwarded-*,
+      # иначе Keycloak считает схему http и может редиректить POST на https (=> 405).
+      KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me-keycloak-admin}

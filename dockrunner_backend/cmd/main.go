@@ -75,14 +75,9 @@ func main() {
 	}
 
 	// Главный админ из .env bootstrap'ится в Keycloak (идемпотентно).
-	// При недоступном Keycloak — warn: панель поднимется, админ-операции
-	// заработают после появления Keycloak (учётку создаст повторный рестарт).
-	kcAdmin := keycloak.NewAdmin(cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakAdmin, cfg.KeycloakAdminPassword)
-	if _, err := kcAdmin.EnsureUser(cfg.AdminLogin, cfg.AdminPassword, []string{"admin", "superuser"}); err != nil {
-		zlog.Warn("keycloak bootstrap admin failed", zap.Error(err))
-	} else {
-		important.Info("keycloak superuser ensured", zap.String("login", cfg.AdminLogin))
-	}
+	// Keycloak стартует дольше бэкенда, поэтому пробуем в фоне с backoff,
+	// пока учётка не будет создана (или не остановится контекст).
+	go bootstrapKeycloakAdmin(ctx, cfg, zlog, important)
 
 	ops := oplock.New()
 	queueClient := connectQueue(ctx, cfg, zlog)
@@ -248,6 +243,38 @@ func buildSharedServices(ctx context.Context, cfg *config.Config, pg *pgxpool.Po
 		deploymentRequests: deploymentRequestsService,
 		balances:           balancesService,
 		pricing:            pricingService,
+	}
+}
+
+// bootstrapKeycloakAdmin идемпотентно создаёт главного админа в Keycloak.
+// Keycloak поднимается дольше бэкенда, а при неверном KEYCLOAK_URL запрос
+// может временно не проходить — поэтому повторяем с backoff до успеха.
+func bootstrapKeycloakAdmin(ctx context.Context, cfg *config.Config, zlog *zap.Logger, important *zap.Logger) {
+	kcAdmin := keycloak.NewAdmin(cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakAdmin, cfg.KeycloakAdminPassword)
+	backoff := 5 * time.Second
+	for attempt := 1; ; attempt++ {
+		_, err := kcAdmin.EnsureUser(cfg.AdminLogin, cfg.AdminPassword, []string{"admin", "superuser"})
+		if err == nil {
+			important.Info("keycloak superuser ensured", zap.String("login", cfg.AdminLogin))
+			return
+		}
+		zlog.Warn("keycloak bootstrap admin failed",
+			zap.Int("attempt", attempt),
+			zap.String("keycloak_url", cfg.KeycloakURL),
+			zap.Duration("retry_in", backoff),
+			zap.Error(err),
+		)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < time.Minute {
+			backoff *= 2
+			if backoff > time.Minute {
+				backoff = time.Minute
+			}
+		}
 	}
 }
 

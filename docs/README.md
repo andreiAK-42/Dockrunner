@@ -34,7 +34,7 @@ docker compose -f docker-compose-services.yml up -d
 
 Что обязательно заполнить в `.env`:
 
-- `KEYCLOAK_PUBLIC_URL`, `KEYCLOAK_URL`, `VITE_KEYCLOAK_URL` — адрес Keycloak. Если панель открывается не с localhost, задайте публичный адрес: он должен быть доступен **и браузеру, и контейнерам**, потому что от него зависит issuer токенов. Для не-localhost адреса добавьте адрес панели в redirectUris клиента `dockrunner-panel` (Keycloak Admin console → Clients).
+- `KEYCLOAK_PUBLIC_URL`, `KEYCLOAK_URL`, `VITE_KEYCLOAK_URL` — адрес Keycloak. Если панель открывается не с localhost, задайте публичный адрес: он должен быть доступен **и браузеру, и контейнерам**, потому что от него зависит issuer токенов. Для не-localhost адреса добавьте адрес панели в redirectUris клиента `dockrunner-panel` (Keycloak Admin console → Clients). Каждая переменная — отдельной строкой. Если Keycloak за nginx под путём (например `/keycloak`), проксируйте `/keycloak/` на контейнер `keycloak:8080` со снятием префикса (`proxy_pass http://127.0.0.1:8082/;`), передавайте `Host` и `X-Forwarded-Proto`, а в compose уже включён `KC_PROXY_HEADERS=xforwarded`.
 - `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `POSTGRES_PASSWORD`, `AGENT_TOKEN` — длинные случайные строки.
 - `RABBITMQ_PASSWORD` — пароль RabbitMQ. **Нюанс:** compose читает именно `RABBITMQ_PASSWORD`; переменные `RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` из `.env.example` compose не использует. Пароль в `RABBITMQ_URL` должен совпадать с `RABBITMQ_PASSWORD`.
 - `ADMIN_LOGIN`/`ADMIN_PASSWORD` — главный админ, создаётся в Keycloak при старте бэкенда.
