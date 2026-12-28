@@ -21,12 +21,12 @@ import (
 	"dockrunner_backend/internal/modules/containers"
 	"dockrunner_backend/internal/modules/deploymentrequests"
 	"dockrunner_backend/internal/modules/pricing"
-	"dockrunner_backend/internal/modules/users"
 	"dockrunner_backend/internal/modules/volumes"
 	"dockrunner_backend/internal/oplock"
 	"dockrunner_backend/internal/realtime"
 	"dockrunner_backend/internal/router"
 	"dockrunner_backend/pkg/database/postgre"
+	"dockrunner_backend/pkg/keycloak"
 	"dockrunner_backend/pkg/logger"
 	"dockrunner_backend/pkg/queue"
 )
@@ -72,6 +72,16 @@ func main() {
 	pg := connectPostgres(ctx, cfg, zlog)
 	if pg != nil {
 		defer pg.Close()
+	}
+
+	// Главный админ из .env bootstrap'ится в Keycloak (идемпотентно).
+	// При недоступном Keycloak — warn: панель поднимется, админ-операции
+	// заработают после появления Keycloak (учётку создаст повторный рестарт).
+	kcAdmin := keycloak.NewAdmin(cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakAdmin, cfg.KeycloakAdminPassword)
+	if _, err := kcAdmin.EnsureUser(cfg.AdminLogin, cfg.AdminPassword, []string{"admin", "superuser"}); err != nil {
+		zlog.Warn("keycloak bootstrap admin failed", zap.Error(err))
+	} else {
+		important.Info("keycloak superuser ensured", zap.String("login", cfg.AdminLogin))
 	}
 
 	ops := oplock.New()
@@ -134,9 +144,6 @@ func connectPostgres(ctx context.Context, cfg *config.Config, zlog *zap.Logger) 
 	}
 
 	_ = postgre.Migrate(ctx, pg, zlog)
-	users.SeedAdmin(ctx, pg, cfg.AdminLogin, cfg.AdminPassword, cfg.BcryptCost, zlog)
-	// Главный админ из .env всегда суперпользователь (пережил старые базы).
-	users.EnsureSuperuser(ctx, pg, cfg.AdminLogin, zlog)
 	return pg
 }
 

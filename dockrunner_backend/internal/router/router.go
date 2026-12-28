@@ -23,6 +23,7 @@ import (
 	"dockrunner_backend/internal/modules/files"
 	"dockrunner_backend/internal/modules/overview"
 	"dockrunner_backend/internal/modules/pricing"
+	"dockrunner_backend/internal/modules/profile"
 	"dockrunner_backend/internal/modules/quotas"
 	"dockrunner_backend/internal/modules/servers"
 	"dockrunner_backend/internal/modules/storage"
@@ -30,8 +31,8 @@ import (
 	"dockrunner_backend/internal/modules/volumes"
 	"dockrunner_backend/internal/oplock"
 	"dockrunner_backend/internal/realtime"
+	"dockrunner_backend/pkg/keycloak"
 	"dockrunner_backend/pkg/queue"
-	"dockrunner_backend/pkg/token"
 
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
@@ -106,13 +107,20 @@ func New(deps Dependencies) *gin.Engine {
 	api := r.Group("/api")
 	v1 := api.Group("/v1")
 
-	// --- Audit (журнал действий: входы, операции, админ-действия) ---
+	// --- Keycloak: идентичность (OIDC). Бэкенд валидирует токены по JWKS,
+	// управляет учётками через Admin API; профили кешируются. ---
+	kcAdmin := keycloak.NewAdmin(deps.Config.KeycloakURL, deps.Config.KeycloakRealm, deps.Config.KeycloakAdmin, deps.Config.KeycloakAdminPassword)
+	verifier := keycloak.NewVerifier(deps.Config.KeycloakURL, deps.Config.KeycloakRealm, deps.Config.KeycloakClientID)
+	profiles := profile.NewService(kcAdmin, deps.Logger)
+	authMW := middleware.Auth(verifier, profiles)
+
+	// --- Audit (журнал действий: операции, админ-действия) ---
 	if deps.Postgres != nil {
 		auditRepo := audit.NewRepository(deps.Postgres, deps.Logger)
 		auditService := audit.NewService(auditRepo, deps.Logger)
 		auditService.StartCleanup(context.Background(), deps.Config.AuditRetentionDays)
 		v1.Use(audit.Middleware(auditService))
-		audit.RegisterRoutes(v1, audit.NewHandler(auditService, deps.Logger), deps.Config.JWTSecret)
+		audit.RegisterRoutes(v1, audit.NewHandler(auditService, deps.Logger), authMW)
 	}
 
 	// --- Realtime events (WebSocket, query-token auth) ---
@@ -120,23 +128,18 @@ func New(deps Dependencies) *gin.Engine {
 	if hub == nil {
 		hub = realtime.NewHub(deps.Logger)
 	}
-	realtimeHandler := realtime.NewHandler(hub, deps.Logger, deps.Config.JWTSecret)
+	realtimeHandler := realtime.NewHandler(hub, deps.Logger, verifier)
 	v1.GET("/ws", realtimeHandler.Stream)
 
-	tokenMgr := token.NewManager(deps.Config.JWTSecret, deps.Config.JWTAccessTTL, deps.Config.JWTRefreshTTL)
+	// --- Auth (профиль по токену Keycloak + регистрация через Admin API) ---
+	authHandler := auth.NewHandler(kcAdmin, profiles, deps.Logger, deps.Config.RegistrationEnabled)
+	auth.RegisterRoutes(v1, authHandler, authMW)
 
-	// --- Auth ---
-	authRepo := auth.NewRepository(deps.Postgres, deps.Logger)
-	refreshStore := auth.NewRefreshStore(deps.Config.JWTRefreshTTL)
-	authService := auth.NewService(authRepo, tokenMgr, refreshStore, deps.Logger, deps.Config.BcryptCost)
-	authHandler := auth.NewHandler(authService, deps.Logger)
-	auth.RegisterRoutes(v1, authHandler, deps.Config.JWTSecret)
-
-	// --- Users ---
+	// --- Users (учётки Keycloak + каскад данных в Postgres) ---
 	usersRepo := users.NewRepository(deps.Postgres, deps.Logger)
-	usersService := users.NewService(usersRepo, deps.Logger)
-	usersHandler := users.NewHandler(usersService, deps.Logger, deps.Config.BcryptCost)
-	users.RegisterRoutes(v1, usersHandler, deps.Config.JWTSecret)
+	usersService := users.NewService(usersRepo, kcAdmin, profiles, deps.Logger)
+	usersHandler := users.NewHandler(usersService, deps.Logger)
+	users.RegisterRoutes(v1, usersHandler, authMW)
 
 	// --- Admin ---
 	adminRepo := admin.NewRepository(deps.Postgres, deps.Logger)
@@ -145,19 +148,19 @@ func New(deps Dependencies) *gin.Engine {
 		adminService = admin.NewService(adminRepo, deps.Queue, deps.Logger, deps.OpTracker, nil)
 	}
 	adminHandler := admin.NewHandler(adminService, deps.Logger)
-	admin.RegisterRoutes(v1, adminHandler, deps.Config.JWTSecret)
+	admin.RegisterRoutes(v1, adminHandler, authMW)
 
 	// --- Servers ---
 	serversRepo := servers.NewRepository(deps.Postgres, deps.Logger)
 	serversService := servers.NewService(serversRepo, deps.Logger)
 	serversHandler := servers.NewHandler(serversService, deps.Logger)
-	servers.RegisterRoutes(v1, serversHandler, deps.Config.JWTSecret)
+	servers.RegisterRoutes(v1, serversHandler, authMW)
 
 	// --- Agents (worker heartbeats) ---
 	agentsRepo := agents.NewRepository(deps.Postgres, deps.Logger)
 	agentsService := agents.NewService(agentsRepo, deps.Logger)
 	agentsHandler := agents.NewHandler(agentsService, deps.Logger)
-	agents.RegisterRoutes(v1, agentsHandler, deps.Config.JWTSecret, deps.Config.AgentToken)
+	agents.RegisterRoutes(v1, agentsHandler, authMW, deps.Config.AgentToken)
 
 	// --- Overview (cluster stats: суточные агрегаты heartbeat'ов из Postgres) ---
 	var overviewRepo *overview.Repository
@@ -165,7 +168,7 @@ func New(deps Dependencies) *gin.Engine {
 		overviewRepo = overview.NewRepository(deps.Postgres)
 	}
 	overviewHandler := overview.NewHandler(overviewRepo, deps.Logger)
-	overview.RegisterRoutes(v1, overviewHandler, deps.Config.JWTSecret)
+	overview.RegisterRoutes(v1, overviewHandler, authMW)
 
 	// --- Volumes ---
 	volumesRepo := volumes.NewRepository(deps.Postgres, deps.Logger)
@@ -174,13 +177,13 @@ func New(deps Dependencies) *gin.Engine {
 		volumesService = volumes.NewService(volumesRepo, deps.Queue, deps.Logger)
 	}
 	volumesHandler := volumes.NewHandler(volumesService, deps.Logger)
-	volumes.RegisterRoutes(v1, volumesHandler, deps.Config.JWTSecret)
+	volumes.RegisterRoutes(v1, volumesHandler, authMW)
 
 	// --- Env configs ---
 	envRepo := envconfigs.NewRepository(deps.Postgres, deps.Logger)
 	envService := envconfigs.NewService(envRepo, deps.Logger)
 	envHandler := envconfigs.NewHandler(envService, deps.Logger)
-	envconfigs.RegisterRoutes(v1, envHandler, deps.Config.JWTSecret)
+	envconfigs.RegisterRoutes(v1, envHandler, authMW)
 
 	// --- Containers (docker-style run) ---
 	// NOTE: must reuse the consumer's instance — checks live in its memory.
@@ -188,28 +191,28 @@ func New(deps Dependencies) *gin.Engine {
 	if containersService == nil {
 		containersService = containers.NewService(adminRepo, agentsRepo, volumesService, deps.Config.AgentToken, deps.Queue, deps.Logger, deps.OpTracker, containers.PortsPolicy{Min: deps.Config.PortsMin, Max: deps.Config.PortsMax}, hub)
 	}
-	containersHandler := containers.NewHandler(containersService, deps.Logger, deps.Config.JWTSecret)
-	containers.RegisterRoutes(v1, containersHandler, deps.Config.JWTSecret)
+	containersHandler := containers.NewHandler(containersService, deps.Logger, verifier)
+	containers.RegisterRoutes(v1, containersHandler, authMW)
 
 	// --- Files (user folders on agents) ---
 	filesService := files.NewService(deps.Queue, deps.Logger)
 	filesHandler := files.NewHandler(filesService, deps.Logger)
-	files.RegisterRoutes(v1, filesHandler, deps.Config.JWTSecret)
+	files.RegisterRoutes(v1, filesHandler, authMW)
 
 	// --- Storage usage ---
 	storageService := storage.NewService(agentsRepo, deps.Logger)
 	storageHandler := storage.NewHandler(storageService, deps.Logger)
-	storage.RegisterRoutes(v1, storageHandler, deps.Config.JWTSecret)
+	storage.RegisterRoutes(v1, storageHandler, authMW)
 
 	// --- Quotas ---
 	quotasRepo := quotas.NewRepository(deps.Postgres, deps.Logger)
-	quotasService := quotas.NewService(quotasRepo, deps.Logger, deps.Config.PortsMin, deps.Config.PortsMax)
+	quotasService := quotas.NewService(quotasRepo, profiles, deps.Logger, deps.Config.PortsMin, deps.Config.PortsMax)
 	quotasHandler := quotas.NewHandler(quotasService, deps.Logger)
-	quotas.RegisterRoutes(v1, quotasHandler, deps.Config.JWTSecret)
+	quotas.RegisterRoutes(v1, quotasHandler, authMW)
 
 	// --- Integrations (postgres/mongo + ollama и новые типы) ---
 	integrationsRepo := integrations.NewRepository(deps.Postgres, deps.Logger)
-	integrationsService := integrations.NewService(integrationsRepo, integrations.Settings{
+	integrationsService := integrations.NewService(integrationsRepo, profiles, integrations.Settings{
 		PostgresHost:     deps.Config.DBPostgresHost,
 		PostgresPort:     deps.Config.DBPostgresPort,
 		PostgresName:     deps.Config.DBPostgresName,
@@ -224,14 +227,14 @@ func New(deps Dependencies) *gin.Engine {
 		OllamaAPIKey:     deps.Config.OllamaAPIKey,
 	}, deps.Logger)
 	integrationsHandler := integrations.NewHandler(integrationsService, deps.Logger)
-	integrations.RegisterRoutes(v1, integrationsHandler, deps.Config.JWTSecret)
+	integrations.RegisterRoutes(v1, integrationsHandler, authMW)
 
 	// Каскадное удаление пользователя: снос контейнеров/томов/папок на воркерах,
-	// учёток managed-БД и refresh-токена перед удалением записей в БД.
+	// учёток managed-БД и сессий Keycloak перед удалением записей в БД.
 	usersService.SetCleaner(userCleaner{
 		containers:   containersService,
 		integrations: integrationsService,
-		refresh:      refreshStore,
+		kc:           kcAdmin,
 		logger:       deps.Logger,
 	})
 
@@ -242,7 +245,7 @@ func New(deps Dependencies) *gin.Engine {
 		balancesService = balances.NewService(balancesRepo, deps.Logger)
 	}
 	balancesHandler := balances.NewHandler(balancesService, deps.Logger)
-	balances.RegisterRoutes(v1, balancesHandler, deps.Config.JWTSecret)
+	balances.RegisterRoutes(v1, balancesHandler, authMW)
 
 	// --- Deployment Requests ---
 	deploymentRequestsRepo := deploymentrequests.NewRepository(deps.Postgres, deps.Logger)
@@ -256,11 +259,11 @@ func New(deps Dependencies) *gin.Engine {
 		deploymentRequestsService = deploymentrequests.NewService(deploymentRequestsRepo, pricingRepo, containersService, balancesService, deps.Logger, hub)
 	}
 	deploymentRequestsHandler := deploymentrequests.NewHandler(deploymentRequestsService, deps.Logger, deps.Config.IsDevelopment())
-	deploymentrequests.RegisterRoutes(v1, deploymentRequestsHandler, deps.Config.JWTSecret)
+	deploymentrequests.RegisterRoutes(v1, deploymentRequestsHandler, authMW)
 
 	// --- Pricing ---
 	pricingHandler := pricing.NewHandler(pricingService, deps.Logger)
-	pricing.RegisterRoutes(v1, pricingHandler, deps.Config.JWTSecret)
+	pricing.RegisterRoutes(v1, pricingHandler, authMW)
 
 	// 404
 	r.NoRoute(func(c *gin.Context) {

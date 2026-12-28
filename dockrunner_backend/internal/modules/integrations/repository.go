@@ -95,10 +95,3 @@ func (r *Repository) StorageUsageGB(ctx context.Context, owner string) float64 {
 	return containers + files + r.DbUsageGB(ctx, owner)
 }
 
-func (r *Repository) UserPlan(ctx context.Context, owner string) string {
-	var plan string
-	if err := r.pool.QueryRow(ctx, `SELECT plan_id FROM users WHERE login = $1`, owner).Scan(&plan); err != nil || plan == "" {
-		return "student"
-	}
-	return plan
-}

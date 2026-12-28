@@ -5,9 +5,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	admin := rg.Group("/admin")
-	admin.Use(middleware.Auth(jwtSecret))
+	admin.Use(authMW)
 	admin.Use(middleware.RequireRole("admin"))
 	{
 		admin.GET("/plans", h.GetPlans)

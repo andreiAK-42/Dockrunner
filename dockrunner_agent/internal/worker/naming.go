@@ -2,6 +2,7 @@ package worker
 
 import (
 	"errors"
+	"os"
 	"strings"
 
 	"dockrunner_agent/internal/docker"
@@ -71,8 +72,11 @@ func (h *Handler) resolveVolumes(task Task) ([]docker.VolumeMount, error) {
 			return nil, errBadVolume
 		}
 		if v.HostPath != "" {
-			abs, err := fsx.ResolveHostPath(h.workspace, task.Owner, v.HostPath)
+			abs, err := fsx.SecureResolve(h.workspace, task.Owner, v.HostPath)
 			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(abs, 0o755); err != nil {
 				return nil, err
 			}
 			// Путь для демона: если агент в контейнере, хост видит тот же

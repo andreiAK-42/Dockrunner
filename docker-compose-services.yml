@@ -1,4 +1,5 @@
-# Инфраструктура центрального сервера: postgres, rabbitmq, beszel (метрики), dozzle (логи).
+# Инфраструктура центрального сервера: postgres, rabbitmq, keycloak (идентичность),
+# beszel (метрики), dozzle (логи).
 # Запуск: docker compose -f docker-compose-services.yml up -d
 # VictoriaLogs/VictoriaMetrics/Grafana/caddy удалены: метрики узлов — Beszel,
 # live-логи контейнеров — Dozzle, журнал действий — вкладка «Аудит» в панели.
@@ -40,6 +41,58 @@ services:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
       timeout: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  # Keycloak: регистрация/вход/роли/учётки (OIDC). Панель ходит в него напрямую
+  # (PKCE), бэкенд валидирует токены по JWKS и управляет юзерами через Admin API.
+  # Своя БД keycloak-db, чтобы не трогать существующий postgres.
+  # KEYCLOAK_PUBLIC_URL должен быть доступен И браузеру, И контейнерам
+  # (не localhost на проде): от него зависит issuer токенов.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8082}
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me-keycloak-admin}
+    ports:
+      - "8082:8080"
+    volumes:
+      - ./Configs/keycloak-realm.json:/opt/keycloak/data/import/realm.json:ro
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  keycloak-db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
+      POSTGRES_DB: keycloak
+    volumes:
+      - keycloak_db_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak"]
+      interval: 10s
+      timeout: 5s
       retries: 5
     deploy:
       resources:
@@ -91,5 +144,6 @@ services:
 volumes:
   postgres_data:
   rabbitmq_data:
+  keycloak_db_data:
   beszel_data:
   dozzle_data:

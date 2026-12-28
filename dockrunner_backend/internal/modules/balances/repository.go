@@ -2,9 +2,11 @@ package balances
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
@@ -29,7 +31,10 @@ func NewRepository(pool *pgxpool.Pool, logger *zap.Logger) *Repository {
 
 func (r *Repository) GetBalance(ctx context.Context, owner string) (float64, error) {
 	var balance float64
-	err := r.pool.QueryRow(ctx, `SELECT balance FROM users WHERE login = $1`, owner).Scan(&balance)
+	err := r.pool.QueryRow(ctx, `SELECT balance FROM balances WHERE owner_login = $1`, owner).Scan(&balance)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -45,7 +50,9 @@ func (r *Repository) AddBalance(ctx context.Context, owner string, amount float6
 
 	var newBalance float64
 	err = tx.QueryRow(ctx, `
-		UPDATE users SET balance = balance + $1, updated_at = now() WHERE login = $2 RETURNING balance
+		INSERT INTO balances (owner_login, balance) VALUES ($2, $1)
+		ON CONFLICT (owner_login) DO UPDATE SET balance = balances.balance + $1
+		RETURNING balance
 	`, amount, owner).Scan(&newBalance)
 	if err != nil {
 		return 0, err
@@ -123,6 +130,9 @@ func (r *Repository) ListAllTransactions(ctx context.Context, limit, offset int)
 }
 
 func (r *Repository) SetBalance(ctx context.Context, owner string, balance float64) error {
-	_, err := r.pool.Exec(ctx, `UPDATE users SET balance = $1, updated_at = now() WHERE login = $2`, balance, owner)
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO balances (owner_login, balance) VALUES ($2, $1)
+		ON CONFLICT (owner_login) DO UPDATE SET balance = $1
+	`, balance, owner)
 	return err
 }

@@ -30,6 +30,9 @@ type Config struct {
 	Port      string
 	Heartbeat time.Duration
 	AgentIP   string
+
+	// ContainerRuntime — runtime пользовательских контейнеров (runsc = gVisor).
+	ContainerRuntime string
 }
 
 // Load загружает конфигурацию из .env и переменных окружения.
@@ -63,6 +66,10 @@ func Load() (*Config, error) {
 	cfg.HostWorkspace = getEnv("HOST_WORKSPACE_DIR")
 
 	cfg.Port = getEnv("PORT")
+	cfg.ContainerRuntime = getEnv("CONTAINER_RUNTIME")
+	if cfg.ContainerRuntime == "" {
+		cfg.ContainerRuntime = "runsc"
+	}
 	// HEARTBEAT_INTERVAL принимаем и как "15s", и как число секунд "15".
 	if raw := getEnv("HEARTBEAT_INTERVAL"); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil {

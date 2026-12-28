@@ -23,13 +23,12 @@ func forbiddenOrInternal(c *gin.Context, err error, what string, logger *zap.Log
 var errInvalidDate = errors.New("invalid date")
 
 type Handler struct {
-	service    *Service
-	logger     *zap.Logger
-	bcryptCost int
+	service *Service
+	logger  *zap.Logger
 }
 
-func NewHandler(service *Service, logger *zap.Logger, bcryptCost int) *Handler {
-	return &Handler{service: service, logger: logger, bcryptCost: bcryptCost}
+func NewHandler(service *Service, logger *zap.Logger) *Handler {
+	return &Handler{service: service, logger: logger}
 }
 
 // List godoc
@@ -56,7 +55,7 @@ func (h *Handler) List(c *gin.Context) {
 }
 
 // GetByID godoc
-// @Summary Пользователь по id
+// @Summary Пользователь по id (себя — любой, чужих — админ)
 // @Tags users
 // @Produce json
 // @Security BearerAuth
@@ -66,12 +65,12 @@ func (h *Handler) List(c *gin.Context) {
 // @Router /api/v1/users/{id} [get]
 func (h *Handler) GetByID(c *gin.Context) {
 	id := c.Param("id")
-	user, err := h.service.GetByID(c.Request.Context(), id)
-	if err != nil {
-		response.BadRequest(c, "invalid id")
+	if c.GetString("role") != "admin" && c.GetString("user_id") != id {
+		response.Forbidden(c, "insufficient permissions")
 		return
 	}
-	if user == nil {
+	user, err := h.service.GetByID(c.Request.Context(), id)
+	if err != nil {
 		response.NotFound(c, "user not found")
 		return
 	}
@@ -99,7 +98,7 @@ func (h *Handler) UpdateRole(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	if err := h.service.UpdateRole(c.Request.Context(), c.GetString("login"), id, req.Role); err != nil {
+	if err := h.service.UpdateRole(c.Request.Context(), c.GetString("login"), c.GetBool("superuser"), id, req.Role); err != nil {
 		forbiddenOrInternal(c, err, "update role failed", h.logger)
 		return
 	}
@@ -116,7 +115,7 @@ func (h *Handler) UpdateRole(c *gin.Context) {
 // @Router /api/v1/users/{id} [delete]
 func (h *Handler) Delete(c *gin.Context) {
 	id := c.Param("id")
-	if err := h.service.Delete(c.Request.Context(), c.GetString("login"), id); err != nil {
+	if err := h.service.Delete(c.Request.Context(), c.GetString("login"), c.GetBool("superuser"), id); err != nil {
 		forbiddenOrInternal(c, err, "delete user failed", h.logger)
 		return
 	}
@@ -144,7 +143,7 @@ func (h *Handler) SetBlocked(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	if err := h.service.SetBlocked(c.Request.Context(), c.GetString("login"), id, req.Blocked); err != nil {
+	if err := h.service.SetBlocked(c.Request.Context(), c.GetString("login"), c.GetBool("superuser"), id, req.Blocked); err != nil {
 		forbiddenOrInternal(c, err, "block user failed", h.logger)
 		return
 	}
@@ -173,7 +172,7 @@ func (h *Handler) SetPassword(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	if err := h.service.SetPassword(c.Request.Context(), c.GetString("login"), id, req.Password, h.bcryptCost); err != nil {
+	if err := h.service.SetPassword(c.Request.Context(), c.GetString("login"), c.GetBool("superuser"), id, req.Password); err != nil {
 		forbiddenOrInternal(c, err, "set password failed", h.logger)
 		return
 	}
@@ -251,8 +250,12 @@ func (h *Handler) AdminCreate(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	user, err := h.service.AdminCreate(c.Request.Context(), req.Login, req.Password, req.Role, req.PlanID, h.bcryptCost)
+	user, err := h.service.AdminCreate(c.Request.Context(), req.Login, req.Password, req.Role, req.PlanID)
 	if err != nil {
+		if errors.Is(err, ErrUserExists) {
+			c.JSON(409, gin.H{"error": err.Error()})
+			return
+		}
 		h.logger.Error("admin create failed", zap.Error(err))
 		response.Internal(c, "failed to create user")
 		return

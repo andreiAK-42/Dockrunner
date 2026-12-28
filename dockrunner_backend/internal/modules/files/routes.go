@@ -1,13 +1,12 @@
 package files
 
 import (
-	"dockrunner_backend/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	files := rg.Group("/files")
-	files.Use(middleware.Auth(jwtSecret))
+	files.Use(authMW)
 	{
 		files.GET("", h.List)
 		files.POST("/mkdir", h.Mkdir)

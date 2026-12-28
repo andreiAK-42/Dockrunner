@@ -19,8 +19,15 @@ Dockrunner разворачивает студенческие ИТ-проект
 
 ## Быстрый старт (демо без серверов)
 
-1. Инфраструктура (postgres, rabbitmq, beszel — метрики, dozzle — логи):
-   `cp .env.example .env` → заполнить секреты → `docker compose -f docker-compose-services.yml up -d`.
+1. Инфраструктура (postgres, rabbitmq, keycloak — идентичность, beszel — метрики, dozzle — логи):
+   `cp .env.example .env` → заполнить секреты (KEYCLOAK_* обязательны: публичный URL и пароли) →
+   `docker compose -f docker-compose-services.yml up -d`.
+   Воркеры: gVisor для пользовательских контейнеров — `sudo bash Configs/install-gvisor.sh`
+   (или автоматически через `Configs/update.sh`).
+   Если панель открывается не с localhost: добавьте её адрес в redirectUris
+   клиента `dockrunner-panel` (Keycloak Admin console → Clients) и задайте
+   `KEYCLOAK_PUBLIC_URL`/`VITE_KEYCLOAK_URL` этим адресом — issuer токенов
+   должен совпадать для браузера и бэкенда.
 2. Бэкенд + панель (читают тот же `.env`):
    `docker compose up -d --build` → `http://localhost:8080/health`.
    Отдельной разработкой: `cd dockrunner_backend && cp .env.example .env && go run ./cmd/main`
@@ -31,6 +38,8 @@ Dockrunner разворачивает студенческие ИТ-проект
    Детали — `agent.md` и `dockrunner_agent/DEPLOY.md`.
 
 Порядок запуска: сначала инфраструктура, потом бэкенд/панель, агенты — в любой момент.
+При обновлении со старой версии миграция сама скопирует балансы в таблицу
+`balances` и снесёт `users`; главный админ создастся в Keycloak из `.env`.
 
 ## Документация
 

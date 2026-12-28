@@ -61,6 +61,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = dockCli.Close() }()
+	dockCli.SetDefaultRuntime(cfg.ContainerRuntime)
 
 	if _, err := dockCli.RunningIDs(ctx); err != nil {
 		logger.Error("Ошибка проверки соединения с Docker", "error", err)

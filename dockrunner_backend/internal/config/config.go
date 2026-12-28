@@ -35,14 +35,19 @@ type Config struct {
 	RabbitURL           string
 	RabbitTLSSkipVerify bool
 
-	// Auth / JWT
-	JWTSecret     string
-	JWTAccessTTL  time.Duration
-	JWTRefreshTTL time.Duration
-	BcryptCost    int
-	AgentToken    string
+	// Auth: Keycloak (OIDC) — источник учёток; бэкенд валидирует токены по JWKS.
+	KeycloakURL      string
+	KeycloakRealm    string
+	KeycloakClientID string
+	KeycloakAdmin    string
+	KeycloakAdminPassword string
+	AgentToken       string
+	// Bootstrap главного админа в Keycloak (создаётся при отсутствии).
 	AdminLogin    string
 	AdminPassword string
+
+	// Публичная регистрация; по умолчанию закрыта (аккаунты создаёт админ).
+	RegistrationEnabled bool
 
 	// CORS
 	CORSAllowedOrigins []string
@@ -104,13 +109,16 @@ func Load() (*Config, error) {
 		RabbitURL:           getEnv("RABBITMQ_URL", "amqp://dockrunner:dockrunner@localhost:5672/"),
 		RabbitTLSSkipVerify: getBool("RABBITMQ_TLS_SKIP_VERIFY", false),
 
-		JWTSecret:     getEnv("JWT_SECRET", "change-me-super-secret-key-32-chars"),
-		JWTAccessTTL:  getDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		JWTRefreshTTL: getDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		BcryptCost:    getInt("BCRYPT_COST", 10),
-		AgentToken:    getEnv("AGENT_TOKEN", ""),
-		AdminLogin:    getEnv("ADMIN_LOGIN", "admin"),
-		AdminPassword: getEnv("ADMIN_PASSWORD", "admin123"),
+		KeycloakURL:           getEnv("KEYCLOAK_URL", "http://localhost:8082"),
+		KeycloakRealm:         getEnv("KEYCLOAK_REALM", "dockrunner"),
+		KeycloakClientID:      getEnv("KEYCLOAK_CLIENT_ID", "dockrunner-panel"),
+		KeycloakAdmin:         getEnv("KEYCLOAK_ADMIN", "admin"),
+		KeycloakAdminPassword: getEnv("KEYCLOAK_ADMIN_PASSWORD", "change-me-keycloak-admin"),
+		AgentToken:            getEnv("AGENT_TOKEN", ""),
+		AdminLogin:            getEnv("ADMIN_LOGIN", "admin"),
+		AdminPassword:         getEnv("ADMIN_PASSWORD", "admin123"),
+
+		RegistrationEnabled: getBool("REGISTRATION_ENABLED", false),
 
 		CORSAllowedOrigins: getSlice("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:5173"}),
 		CORSAllowedMethods: getSlice("CORS_ALLOWED_METHODS", []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}),

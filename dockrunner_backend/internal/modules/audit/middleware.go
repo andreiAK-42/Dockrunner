@@ -44,6 +44,10 @@ func Middleware(svc *Service) gin.HandlerFunc {
 		if actor == "" {
 			actor = bodyLogin
 		}
+		// Без логина не пишем: heartbeat агентов и анонимные запросы — мусор.
+		if actor == "" {
+			return
+		}
 		params := map[string]string{}
 		for _, p := range c.Params {
 			params[p.Key] = p.Value

@@ -10,10 +10,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 
 	"dockrunner_backend/internal/middleware"
+	"dockrunner_backend/pkg/keycloak"
 )
 
 const (
@@ -22,15 +22,15 @@ const (
 	readLimit     = 32 << 10
 )
 
-// Handler exposes GET /api/v1/ws?token=<JWT>.
+// Handler exposes GET /api/v1/ws?token=<JWT Keycloak>.
 type Handler struct {
-	hub       *Hub
-	logger    *zap.Logger
-	jwtSecret string
+	hub      *Hub
+	logger   *zap.Logger
+	verifier *keycloak.Verifier
 }
 
-func NewHandler(hub *Hub, logger *zap.Logger, jwtSecret string) *Handler {
-	return &Handler{hub: hub, logger: logger, jwtSecret: jwtSecret}
+func NewHandler(hub *Hub, logger *zap.Logger, verifier *keycloak.Verifier) *Handler {
+	return &Handler{hub: hub, logger: logger, verifier: verifier}
 }
 
 // Stream godoc
@@ -74,7 +74,7 @@ func (h *Handler) Stream(c *gin.Context) {
 		}
 	}
 
-	client := newClient(h.hub, conn, claims.Login, claims.Role)
+	client := newClient(h.hub, conn, claims.PreferredUsername, middleware.RoleFromClaims(claims))
 	h.hub.register(client)
 	defer func() {
 		h.hub.unregister(client)
@@ -147,7 +147,7 @@ func (c *Client) writeLoop(ctx context.Context) {
 	}
 }
 
-func (h *Handler) queryClaims(c *gin.Context) (*middleware.Claims, bool) {
+func (h *Handler) queryClaims(c *gin.Context) (*keycloak.Claims, bool) {
 	raw := c.Query("token")
 	if raw == "" {
 		return nil, false
@@ -155,12 +155,9 @@ func (h *Handler) queryClaims(c *gin.Context) (*middleware.Claims, bool) {
 	return h.parseClaims(raw)
 }
 
-func (h *Handler) parseClaims(raw string) (*middleware.Claims, bool) {
-	claims := &middleware.Claims{}
-	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (interface{}, error) {
-		return []byte(h.jwtSecret), nil
-	}, jwt.WithValidMethods([]string{"HS256"}))
-	if err != nil || !token.Valid {
+func (h *Handler) parseClaims(raw string) (*keycloak.Claims, bool) {
+	claims, err := h.verifier.Verify(raw)
+	if err != nil {
 		return nil, false
 	}
 	return claims, true
@@ -168,7 +165,7 @@ func (h *Handler) parseClaims(raw string) (*middleware.Claims, bool) {
 
 // readAuthMessage ждёт первым сообщением {"action":"auth","token":"..."}.
 // Нужно, чтобы не светить JWT в URL WebSocket (логи прокси, history).
-func (h *Handler) readAuthMessage(conn *websocket.Conn) (*middleware.Claims, bool) {
+func (h *Handler) readAuthMessage(conn *websocket.Conn) (*keycloak.Claims, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn.SetReadLimit(4 << 10)

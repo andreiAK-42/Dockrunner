@@ -112,6 +112,7 @@ type RecreateSpec struct {
 	RestartPolicy string            `json:"restart_policy"`
 	Network       string            `json:"network"`
 	WorkingDir    string            `json:"working_dir"`
+	Runtime       string            `json:"runtime"`
 	// DeploymentID/AppName/Owner обновляют docker-метки при пересоздании:
 	// у контейнеров, созданных до появления меток, иначе их так и не будет.
 	DeploymentID string `json:"-"`
@@ -196,6 +197,9 @@ func (c *Client) Recreate(ctx context.Context, id string, spec RecreateSpec) (st
 	cfg.Labels = labels
 	host := *info.HostConfig
 	host.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyMode(spec.RestartPolicy)}
+	if rt := c.runtime(spec.Runtime); rt != "" {
+		host.Runtime = rt
+	}
 	if spec.Network != "" {
 		host.NetworkMode = container.NetworkMode(spec.Network)
 	}

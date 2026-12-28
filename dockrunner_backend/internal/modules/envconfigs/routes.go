@@ -1,13 +1,12 @@
 package envconfigs
 
 import (
-	"dockrunner_backend/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	configs := rg.Group("/env-configs")
-	configs.Use(middleware.Auth(jwtSecret))
+	configs.Use(authMW)
 	{
 		configs.GET("", h.List)
 		configs.POST("", h.Create)

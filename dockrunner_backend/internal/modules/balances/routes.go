@@ -5,10 +5,10 @@ import (
 	"dockrunner_backend/internal/middleware"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	// User routes
 	user := rg.Group("/balances")
-	user.Use(middleware.Auth(jwtSecret))
+	user.Use(authMW)
 	{
 		user.GET("/me", h.GetMyBalance)
 		user.GET("/me/transactions", h.GetMyTransactions)
@@ -16,7 +16,7 @@ func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
 
 	// Admin routes
 	admin := rg.Group("/admin/balances")
-	admin.Use(middleware.Auth(jwtSecret), middleware.RequireRole("admin"))
+	admin.Use(authMW, middleware.RequireRole("admin"))
 	{
 		admin.GET("/transactions", h.AdminListTransactions)
 		admin.GET("/:login", h.AdminGetUserBalance)

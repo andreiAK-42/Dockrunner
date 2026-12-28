@@ -6,16 +6,18 @@ import (
 	"go.uber.org/zap"
 
 	"dockrunner_backend/internal/modules/admin"
+	"dockrunner_backend/internal/modules/profile"
 )
 
 type Service struct {
 	repo     *Repository
+	profiles *profile.Service
 	logger   *zap.Logger
 	portsMin int
 	portsMax int
 }
 
-func NewService(repo *Repository, logger *zap.Logger, portsMin, portsMax int) *Service {
+func NewService(repo *Repository, profiles *profile.Service, logger *zap.Logger, portsMin, portsMax int) *Service {
 	if portsMin < 1 {
 		portsMin = 1
 	}
@@ -25,11 +27,11 @@ func NewService(repo *Repository, logger *zap.Logger, portsMin, portsMax int) *S
 	if portsMin > portsMax {
 		portsMax = portsMin
 	}
-	return &Service{repo: repo, logger: logger, portsMin: portsMin, portsMax: portsMax}
+	return &Service{repo: repo, profiles: profiles, logger: logger, portsMin: portsMin, portsMax: portsMax}
 }
 
 func (s *Service) Get(ctx context.Context, owner string) (*Quotas, error) {
-	plan := admin.FindPlan(s.repo.userPlan(ctx, owner))
+	plan := admin.FindPlan(s.profiles.Plan(ctx, owner))
 	return &Quotas{
 		AppsUsed:   s.repo.appsUsed(ctx, owner),
 		AppsLimit:  plan.Apps,

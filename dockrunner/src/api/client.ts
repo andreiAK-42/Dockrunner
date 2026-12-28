@@ -1,3 +1,5 @@
+import { refreshTokens } from './keycloak'
+
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 
 const TOKEN_KEY = 'dockrunner_token'
@@ -101,18 +103,8 @@ interface RequestOptions {
 let refreshPromise: Promise<void> | null = null
 
 async function requestNewTokens(refreshToken: string): Promise<void> {
-  const res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: refreshToken }),
-  })
-
-  if (!res.ok) {
-    throw new Error('Refresh rejected')
-  }
-
-  const data = await res.json()
-  setTokens(data.access_token, data.refresh_token, data.expires_at)
+  const data = await refreshTokens(refreshToken)
+  setTokens(data.access_token, data.refresh_token, new Date(Date.now() + data.expires_in * 1000).toISOString())
 }
 
 function tryRefresh(): Promise<void> {

@@ -2,12 +2,11 @@ package servers
 
 import (
 	"github.com/gin-gonic/gin"
-	"dockrunner_backend/internal/middleware"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	servers := rg.Group("/servers")
-	servers.Use(middleware.Auth(jwtSecret))
+	servers.Use(authMW)
 	{
 		servers.GET("", h.List)
 		servers.GET("/:id", h.GetByID)

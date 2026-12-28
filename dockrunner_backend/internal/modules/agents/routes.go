@@ -1,17 +1,18 @@
 package agents
 
 import (
-	"dockrunner_backend/internal/middleware"
 	"github.com/gin-gonic/gin"
+
+	"dockrunner_backend/internal/middleware"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret, agentToken string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc, agentToken string) {
 	agents := rg.Group("/agents")
 	{
 		agents.POST("/heartbeat", middleware.AgentAuth(agentToken), h.Heartbeat)
 
 		protected := agents.Group("")
-		protected.Use(middleware.Auth(jwtSecret))
+		protected.Use(authMW)
 		{
 			protected.GET("", h.List)
 		}

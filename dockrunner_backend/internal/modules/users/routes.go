@@ -1,13 +1,13 @@
 package users
 
 import (
-	"github.com/gin-gonic/gin"
 	"dockrunner_backend/internal/middleware"
+	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	users := rg.Group("/users")
-	users.Use(middleware.Auth(jwtSecret))
+	users.Use(authMW)
 	{
 		users.GET("", middleware.RequireRole("admin"), h.List)
 		users.POST("", middleware.RequireRole("admin"), h.AdminCreate)

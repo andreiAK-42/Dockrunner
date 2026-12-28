@@ -24,17 +24,6 @@ func UserDir(base, owner string) (string, error) {
 	return filepath.Join(base, owner), nil
 }
 
-func ResolveHostPath(base, owner, input string) (string, error) {
-	abs, err := Jail(base, owner, input)
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
-		return "", err
-	}
-	return abs, nil
-}
-
 func Jail(base, owner, input string) (string, error) {
 	root, err := UserDir(base, owner)
 	if err != nil {
@@ -48,6 +37,62 @@ func Jail(base, owner, input string) (string, error) {
 		return "", errors.New("path escapes user folder")
 	}
 	return abs, nil
+}
+
+// SecureResolve — Jail плюс проверка существующих компонентов пути:
+// симлинки, ведущие за пределы папки пользователя, отвергаются
+// (контейнер юзера может создать симлинк на хост внутри своей папки).
+func SecureResolve(base, owner, input string) (string, error) {
+	abs, err := Jail(base, owner, input)
+	if err != nil {
+		return "", err
+	}
+	root, err := UserDir(base, owner)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return "", err
+	}
+	cur := rootReal
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		next := filepath.Join(cur, part)
+		info, err := os.Lstat(next)
+		if err != nil {
+			// Несуществующий хвост не может быть симлинком.
+			return filepath.Join(append([]string{cur}, parts[i:]...)...), nil
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		target, err := filepath.EvalSymlinks(next)
+		if err != nil {
+			return "", err
+		}
+		if !within(rootReal, target) {
+			return "", errors.New("path escapes user folder")
+		}
+		cur = target
+	}
+	return cur, nil
+}
+
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func DirSize(path string) (int64, error) {

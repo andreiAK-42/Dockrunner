@@ -32,14 +32,6 @@ func NewRepository(pool *pgxpool.Pool, logger *zap.Logger) *Repository {
 	return &Repository{pool: pool, logger: logger}
 }
 
-func (r *Repository) userPlan(ctx context.Context, owner string) string {
-	var plan string
-	if err := r.pool.QueryRow(ctx, `SELECT plan_id FROM users WHERE login = $1`, owner).Scan(&plan); err != nil || plan == "" {
-		return "student"
-	}
-	return plan
-}
-
 func (r *Repository) appsUsed(ctx context.Context, owner string) int {
 	var total int
 	_ = r.pool.QueryRow(ctx, `SELECT count(DISTINCT app_name) FROM containers WHERE owner_login = $1`, owner).Scan(&total)

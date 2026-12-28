@@ -63,6 +63,7 @@ func (c *Client) Run(ctx context.Context, spec RunSpec) (string, error) {
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyMode(policy)},
 		Resources:     resources,
 		StorageOpt:    storageOpt,
+		Runtime:       c.runtime(spec.Runtime),
 	}
 	if spec.Network != "" {
 		hostConfig.NetworkMode = container.NetworkMode(spec.Network)

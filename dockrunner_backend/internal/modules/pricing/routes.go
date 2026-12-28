@@ -6,15 +6,15 @@ import (
 	"dockrunner_backend/internal/middleware"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	pricing := rg.Group("/pricing")
-	pricing.Use(middleware.Auth(jwtSecret))
+	pricing.Use(authMW)
 	{
 		pricing.GET("", h.List)
 	}
 
 	admin := rg.Group("/admin")
-	admin.Use(middleware.Auth(jwtSecret))
+	admin.Use(authMW)
 	admin.Use(middleware.RequireRole("admin"))
 	{
 		admin.PUT("/pricing", h.SetRates)

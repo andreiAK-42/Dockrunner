@@ -39,6 +39,8 @@ type RunSpec struct {
 	DiskGB float64
 	// Network — пользовательская docker-сеть ("" = default).
 	Network string
+	// Runtime — runtime контейнера ("" = defaultRuntime клиента, обычно runsc).
+	Runtime string
 	// DeploymentID/AppName/Owner попадают в docker-метки: по ним агент
 	// находит свой контейнер, если локальная SQLite потерялась.
 	DeploymentID string
@@ -63,6 +65,8 @@ type Stats struct {
 
 type Client struct {
 	cli *client.Client
+	// defaultRuntime — runtime пользовательских контейнеров (gVisor/runsc).
+	defaultRuntime string
 }
 
 func New() (*Client, error) {
@@ -71,6 +75,17 @@ func New() (*Client, error) {
 		return nil, err
 	}
 	return &Client{cli: cli}, nil
+}
+
+// SetDefaultRuntime задаёт runtime по умолчанию для создаваемых/пересоздаваемых
+// контейнеров (runsc = gVisor). Пусто — стандартный runc.
+func (c *Client) SetDefaultRuntime(r string) { c.defaultRuntime = r }
+
+func (c *Client) runtime(override string) string {
+	if override != "" {
+		return override
+	}
+	return c.defaultRuntime
 }
 
 func (c *Client) Close() error {

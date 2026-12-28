@@ -1,13 +1,12 @@
 package quotas
 
 import (
-	"dockrunner_backend/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	quotas := rg.Group("/quotas")
-	quotas.Use(middleware.Auth(jwtSecret))
+	quotas.Use(authMW)
 	{
 		quotas.GET("", h.Get)
 	}

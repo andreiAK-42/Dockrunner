@@ -17,6 +17,7 @@ import (
 	"dockrunner_backend/internal/modules/integrations/mongo"
 	"dockrunner_backend/internal/modules/integrations/ollama"
 	"dockrunner_backend/internal/modules/integrations/postgres"
+	"dockrunner_backend/internal/modules/profile"
 )
 
 var (
@@ -65,14 +66,16 @@ type CredentialRow struct {
 
 type Service struct {
 	repo     *Repository
+	profiles *profile.Service
 	cfg      Settings
 	managers map[string]engine.Manager
 	logger   *zap.Logger
 }
 
-func NewService(repo *Repository, cfg Settings, logger *zap.Logger) *Service {
+func NewService(repo *Repository, profiles *profile.Service, cfg Settings, logger *zap.Logger) *Service {
 	return &Service{
-		repo: repo,
+		repo:     repo,
+		profiles: profiles,
 		cfg:  cfg,
 		managers: map[string]engine.Manager{
 			"postgres": postgres.Manager{AdminURL: cfg.PostgresAdminURL},
@@ -123,7 +126,7 @@ func sanitizeLogin(login string) string {
 }
 
 func (s *Service) Usage(ctx context.Context, owner string) (usedGB, limitGB float64) {
-	plan := admin.FindPlan(s.repo.UserPlan(ctx, owner))
+	plan := admin.FindPlan(s.profiles.Plan(ctx, owner))
 	return s.repo.DbUsageGB(ctx, owner), plan.DbStorageGB
 }
 
@@ -143,7 +146,7 @@ func (s *Service) Create(ctx context.Context, owner, kind string) (*CreatedAccou
 	}
 
 	if kind != "ollama" {
-		plan := admin.FindPlan(s.repo.UserPlan(ctx, owner))
+		plan := admin.FindPlan(s.profiles.Plan(ctx, owner))
 		if used := s.repo.StorageUsageGB(ctx, owner); used >= plan.DbStorageGB {
 			return nil, ErrQuotaExceeded
 		}

@@ -1,13 +1,12 @@
 package volumes
 
 import (
-	"dockrunner_backend/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler, jwtSecret string) {
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, authMW gin.HandlerFunc) {
 	volumes := rg.Group("/volumes")
-	volumes.Use(middleware.Auth(jwtSecret))
+	volumes.Use(authMW)
 	{
 		volumes.GET("", h.List)
 		volumes.POST("", h.Create)

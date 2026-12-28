@@ -1,5 +1,5 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit'
-import { fetchMe, login as apiLogin, logout as apiLogout } from '../../api/auth'
+import { fetchMe, logout as apiLogout } from '../../api/auth'
 import { clearTokens, getToken } from '../../api/client'
 
 export interface AuthUser {
@@ -59,7 +59,7 @@ export const restoreAuth = createAsyncThunk<AuthUser | null>('auth/restore', asy
     return null
   }
   // access-токен мог протухнуть — всё равно идём в fetchMe:
-  // apiRequest сам сделает refresh по 401, refresh-токен живёт дольше access.
+  // apiRequest сам сделает refresh по 401 через Keycloak.
   try {
     const res = await fetchMe()
     const user = toAuthUser(res.data.login, res.data.role, res.data.is_superuser)
@@ -72,26 +72,9 @@ export const restoreAuth = createAsyncThunk<AuthUser | null>('auth/restore', asy
   }
 })
 
-export const loginUser = createAsyncThunk<AuthUser, { login: string; password: string }, { rejectValue: string }>(
-  'auth/login',
-  async (credentials, { rejectWithValue }) => {
-    try {
-      const res = await apiLogin(credentials.login, credentials.password)
-      const user = toAuthUser(res.user.login, res.user.role, res.user.is_superuser)
-      persistUser(user)
-      return user
-    } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Не удалось войти')
-    }
-  },
-)
-
 export const logoutUser = createAsyncThunk<void>('auth/logout', async () => {
-  try {
-    await apiLogout()
-  } catch {
-    // токены всё равно очищаются в apiLogout, выход не должен падать
-  }
+  // apiLogout чистит токены и уводит на logout Keycloak (редирект страницы).
+  apiLogout()
   persistUser(null)
 })
 
@@ -118,19 +101,6 @@ const authSlice = createSlice({
       .addCase(restoreAuth.rejected, (state) => {
         state.status = 'idle'
         state.initialized = true
-      })
-      .addCase(loginUser.pending, (state) => {
-        state.status = 'loading'
-        state.error = ''
-      })
-      .addCase(loginUser.fulfilled, (state, action) => {
-        state.status = 'idle'
-        state.initialized = true
-        state.user = action.payload
-      })
-      .addCase(loginUser.rejected, (state, action) => {
-        state.status = 'idle'
-        state.error = action.payload || 'Не удалось войти'
       })
       .addCase(logoutUser.fulfilled, (state) => {
         state.user = null

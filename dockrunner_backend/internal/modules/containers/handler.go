@@ -9,25 +9,24 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 
-	"dockrunner_backend/internal/middleware"
 	"dockrunner_backend/internal/modules/agents"
 	"dockrunner_backend/internal/oplock"
+	"dockrunner_backend/pkg/keycloak"
 	"dockrunner_backend/pkg/response"
 
 	"github.com/coder/websocket"
 )
 
 type Handler struct {
-	service   *Service
-	logger    *zap.Logger
-	jwtSecret string
+	service  *Service
+	logger   *zap.Logger
+	verifier *keycloak.Verifier
 }
 
-func NewHandler(service *Service, logger *zap.Logger, jwtSecret string) *Handler {
-	return &Handler{service: service, logger: logger, jwtSecret: jwtSecret}
+func NewHandler(service *Service, logger *zap.Logger, verifier *keycloak.Verifier) *Handler {
+	return &Handler{service: service, logger: logger, verifier: verifier}
 }
 
 type CheckRequest struct {
@@ -528,7 +527,7 @@ func (h *Handler) BuildLogStream(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rec, err := h.service.GetRecord(c.Request.Context(), claims.Login, c.Param("id"))
+	rec, err := h.service.GetRecord(c.Request.Context(), claims.PreferredUsername, c.Param("id"))
 	if err != nil {
 		h.closeStreamNotFound(clientConn, "application not found")
 		return
@@ -561,7 +560,7 @@ func (h *Handler) ContainerLogStream(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rec, err := h.service.GetRecord(c.Request.Context(), claims.Login, c.Param("id"))
+	rec, err := h.service.GetRecord(c.Request.Context(), claims.PreferredUsername, c.Param("id"))
 	if err != nil {
 		h.closeStreamNotFound(clientConn, "application not found")
 		return
@@ -581,7 +580,7 @@ func (h *Handler) ContainerLogStream(c *gin.Context) {
 // acceptAndAuth принимает браузерный WebSocket и аутентифицирует клиента:
 // либо токен в ?token= (401 до апгрейда, если передан, но невалиден),
 // либо первым сообщением {"action":"auth","token":"..."} в течение 5 секунд.
-func (h *Handler) acceptAndAuth(c *gin.Context) (*websocket.Conn, *middleware.Claims, bool) {
+func (h *Handler) acceptAndAuth(c *gin.Context) (*websocket.Conn, *keycloak.Claims, bool) {
 	claims, ok := h.queryToken(c)
 	if c.Query("token") != "" && !ok {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
@@ -648,7 +647,7 @@ func (h *Handler) proxyAgentStream(c *gin.Context, clientConn *websocket.Conn, w
 // queryToken возвращает claims по ?token=. Если query-параметра нет,
 // соединение уже принято, и клиент обязан первым сообщением отправить
 // {"action":"auth","token":"..."} — см. readTokenMessage.
-func (h *Handler) queryToken(c *gin.Context) (*middleware.Claims, bool) {
+func (h *Handler) queryToken(c *gin.Context) (*keycloak.Claims, bool) {
 	raw := c.Query("token")
 	if raw == "" {
 		return nil, false
@@ -656,12 +655,9 @@ func (h *Handler) queryToken(c *gin.Context) (*middleware.Claims, bool) {
 	return h.parseToken(raw)
 }
 
-func (h *Handler) parseToken(raw string) (*middleware.Claims, bool) {
-	claims := &middleware.Claims{}
-	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (interface{}, error) {
-		return []byte(h.jwtSecret), nil
-	}, jwt.WithValidMethods([]string{"HS256"}))
-	if err != nil || !token.Valid {
+func (h *Handler) parseToken(raw string) (*keycloak.Claims, bool) {
+	claims, err := h.verifier.Verify(raw)
+	if err != nil {
 		return nil, false
 	}
 	return claims, true
@@ -669,7 +665,7 @@ func (h *Handler) parseToken(raw string) (*middleware.Claims, bool) {
 
 // readTokenMessage ждёт первым сообщением {"action":"auth","token":"..."},
 // чтобы не светить JWT в URL WebSocket.
-func (h *Handler) readTokenMessage(conn *websocket.Conn) (*middleware.Claims, bool) {
+func (h *Handler) readTokenMessage(conn *websocket.Conn) (*keycloak.Claims, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn.SetReadLimit(4 << 10)

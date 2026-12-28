@@ -26,7 +26,11 @@ npm run dev
 
 ## Вход
 
-Логин идёт в бэкенд (`POST /api/v1/auth/login`), токены хранятся локально, сессия восстанавливается через `GET /auth/me`. Демо-прифилла нет — нужны реальные данные из базы.
+OIDC Authorization Code + PKCE напрямую в Keycloak (`src/api/keycloak.ts`):
+кнопка «Войти через Keycloak» уводит на форму Keycloak, callback `/auth/callback`
+меняет code на токены, сессия восстанавливается через `GET /auth/me`.
+Refresh токенов — в Keycloak token endpoint (`client.ts`). Logout гасит сессию
+Keycloak и возвращает на `/login`. Адрес — `VITE_KEYCLOAK_URL` (вшивается при сборке).
 
 ## API-слой (`src/api/`)
 

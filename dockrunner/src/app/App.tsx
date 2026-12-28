@@ -16,6 +16,7 @@ import Integrations from '../pages/Integrations'
 import Admin from '../pages/Admin'
 import Files from '../pages/Files'
 import Login from '../pages/Login'
+import AuthCallback from '../pages/AuthCallback'
 import Landing from '../pages/Landing'
 import Privacy from '../pages/Privacy'
 import Docs from '../pages/Docs'
@@ -65,6 +66,7 @@ export default function App() {
         <Route path="/docs" element={<Docs />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
         <Route element={<RequireAuth />}>
           <Route element={<Layout />}>
           <Route path="/dashboard" element={<Dashboard />} />

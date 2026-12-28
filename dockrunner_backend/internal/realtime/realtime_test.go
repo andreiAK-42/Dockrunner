@@ -2,7 +2,12 @@ package realtime
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
+	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -14,19 +19,66 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 
-	"dockrunner_backend/internal/middleware"
+	"dockrunner_backend/pkg/keycloak"
 )
 
-func testToken(t *testing.T, secret, login, role string) string {
+// testKeycloak поднимает JWKS/discovery-заглушку: токены подписываются RSA-ключом
+// теста, verifier ходит в неё как в настоящий Keycloak.
+type testKeycloak struct {
+	server *httptest.Server
+	key    *rsa.PrivateKey
+}
+
+func newTestKeycloak(t *testing.T) *testKeycloak {
 	t.Helper()
-	claims := middleware.Claims{
-		Login: login,
-		Role:  role,
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa key: %v", err)
+	}
+	kc := &testKeycloak{key: key}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/test/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":   kc.server.URL + "/realms/test",
+			"jwks_uri": kc.server.URL + "/realms/test/certs",
+		})
+	})
+	mux.HandleFunc("/realms/test/certs", func(w http.ResponseWriter, _ *http.Request) {
+		pub := key.Public().(*rsa.PublicKey)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]string{{
+				"kty": "RSA",
+				"kid": "test",
+				"alg": "RS256",
+				"use": "sig",
+				"n":   base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
+				"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
+			}},
+		})
+	})
+	kc.server = httptest.NewServer(mux)
+	t.Cleanup(kc.server.Close)
+	return kc
+}
+
+func (kc *testKeycloak) verifier() *keycloak.Verifier {
+	return keycloak.NewVerifier(kc.server.URL, "test", "dockrunner-panel")
+}
+
+func testToken(t *testing.T, kc *testKeycloak, login, role string) string {
+	t.Helper()
+	claims := keycloak.Claims{
+		PreferredUsername: login,
+		Azp:               "dockrunner-panel",
 		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    kc.server.URL + "/realms/test",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
 		},
 	}
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+	claims.RealmAccess.Roles = []string{role}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = "test"
+	signed, err := token.SignedString(kc.key)
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
@@ -48,15 +100,15 @@ func dial(t *testing.T, serverURL, token string) *websocket.Conn {
 
 func TestStreamDeliversOwnerEvents(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	const secret = "test-secret"
+	kc := newTestKeycloak(t)
 
 	hub := NewHub(zap.NewNop())
 	router := gin.New()
-	router.GET("/ws", NewHandler(hub, zap.NewNop(), secret).Stream)
+	router.GET("/ws", NewHandler(hub, zap.NewNop(), kc.verifier()).Stream)
 	server := httptest.NewServer(router)
 	defer server.Close()
 
-	conn := dial(t, server.URL, testToken(t, secret, "alice", "user"))
+	conn := dial(t, server.URL, testToken(t, kc, "alice", "user"))
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// Accept() completes before register(), so give the handler a moment.
@@ -81,15 +133,15 @@ func TestStreamDeliversOwnerEvents(t *testing.T) {
 
 func TestStreamFiltersForeignOwnerEvents(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	const secret = "test-secret"
+	kc := newTestKeycloak(t)
 
 	hub := NewHub(zap.NewNop())
 	router := gin.New()
-	router.GET("/ws", NewHandler(hub, zap.NewNop(), secret).Stream)
+	router.GET("/ws", NewHandler(hub, zap.NewNop(), kc.verifier()).Stream)
 	server := httptest.NewServer(router)
 	defer server.Close()
 
-	conn := dial(t, server.URL, testToken(t, secret, "alice", "user"))
+	conn := dial(t, server.URL, testToken(t, kc, "alice", "user"))
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 	time.Sleep(50 * time.Millisecond)
 

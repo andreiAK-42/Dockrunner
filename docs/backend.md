@@ -26,16 +26,19 @@ go run ./cmd/main
 | `LOG_DIR`, `LOG_LEVEL` | файловый лог (в терминал — только важное) |
 | `AUDIT_RETENTION_DAYS` | сколько дней хранить журнал аудита (0 — не чистить) |
 | `RABBITMQ_URL` | общая шина с агентами |
-| `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `BCRYPT_COST` | токены и пароли |
+| `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID` | Keycloak (OIDC): валидация токенов по JWKS |
+| `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` | bootstrap-админ master-realm для Admin API |
+| `ADMIN_LOGIN`, `ADMIN_PASSWORD` | главный админ, создаётся в Keycloak при старте |
+| `REGISTRATION_ENABLED` | публичная регистрация (default false — создаёт админ) |
 | `CORS_ALLOWED_ORIGINS` | должен содержать адрес панели |
 | `AGENT_TOKEN` | общий секрет воркеров для heartbeat |
 | `RATE_LIMIT_RPS`, `RATE_LIMIT_BURST` | лимит запросов |
 
 ## Роуты (`/api/v1`)
 
-- `POST /auth/register`, `POST /auth/login` → `{data: {user, access_token, refresh_token, expires_at}}`
-- `POST /auth/refresh` (`{refresh_token}`) → новая пара токенов, старый инвалидируется
-- `GET /auth/me`, `POST /auth/logout` — по `Authorization: Bearer`
+- Вход/refresh/logout — в Keycloak (фронт ходит туда напрямую, OIDC PKCE); бэкенд валидирует access-токены по JWKS.
+- `POST /auth/register` — создаёт учётку в Keycloak через Admin API (только при `REGISTRATION_ENABLED=true`, иначе 403)
+- `GET /auth/me` — профиль по токену Keycloak (`Authorization: Bearer`)
 - `GET /ws` — единый канал событий панели по WebSocket (токен в `?token=`): `container.updated`, `check.updated`, `deployment_request.created/updated`. Клиент подписывается сообщениями `{"action":"subscribe","topics":["containers"]}`; владельцу и админам приходят только их события.
 - `GET/POST/DELETE /servers`, `GET /users...` — воркеры и пользователи (по Bearer, часть — только `admin`)
 - `POST /agents/heartbeat` — heartbeat воркеров (по общему `AGENT_TOKEN`), `GET /agents` — список серверов для карты (по Bearer)
@@ -54,19 +57,27 @@ go run ./cmd/main
 
 ## Первый вход
 
-При старте с пустой таблицей `users` создаётся админ из `.env`:
+При старте бэкенд идемпотентно создаёт в Keycloak главного админа из `.env
+(`ADMIN_LOGIN`/`ADMIN_PASSWORD`, роли `admin`+`superuser`). Вход — через страницу
+Keycloak (`VITE_KEYCLOAK_URL`), не через форму панели. Поменяйте пароль после
+первого входа. Заблокированные (enabled=false) получают 403 на запросах.
 
-- Логин: значение `ADMIN_LOGIN` (`admin`)
-- Пароль: значение `ADMIN_PASSWORD` (`admin123`)
-
-Поменяйте пароль после первого входа. Заблокированные пользователи получают 403 при логине.
+Миграция при обновлении копирует балансы из `users.balance` в таблицу `balances`
+и сносит `users`. Старые локальные учётки не переносятся: главный админ
+bootstrap'ится в Keycloak из `.env`, остальных создаёт админ в админке.
 
 ## Безопасность
 
-- Пароли — только bcrypt-хэш (`pkg/security`), открытых паролей в БД нет.
-- Access-токен живёт 15 минут; refresh одноразовый: хранится в памяти процесса, повторное использование старого отклоняется и гасит цепочку.
-- Logout удаляет refresh из памяти. Заголовки безопасности включены всегда, HSTS — в проде.
-- `JWT_SECRET` в проде — длинная случайная строка, не значение из примера.
+- Идентичность (пароли/роли/блоки/планы) — в Keycloak; в Postgres только биллинг
+  (`balances`, `balance_transactions`) и ресурсы по `owner_login`.
+- Access-токен Keycloak живёт 15 минут (accessTokenLifespan), refresh — 7 дней
+  (ssoSessionIdleTimeout), ротация на стороне Keycloak.
+- Блокировка гасит активные сессии (Admin API logout) и отсекается middleware по
+  кешу профилей (TTL 60 с); удалённая учётка — 401.
+- `KEYCLOAK_ADMIN_PASSWORD` и `KEYCLOAK_DB_PASSWORD` в проде — случайные строки.
+- Заголовки безопасности включены всегда, HSTS — в проде.
+- События входов/неудачных входов теперь в Keycloak (Admin console → Events);
+  вкладка «Аудит» панели пишет операции пользователей и админов.
 
 ## RabbitMQ (топология `dockrunner`, direct)
 

@@ -30,7 +30,14 @@ docker compose build --pull
 docker compose up -d --remove-orphans
 
 if [[ -f env.agent ]]; then
-  log "4/5 Воркер: пересборка агента + перезапуск (agent, beszel-agent, dozzle-agent)"
+  log "4/5 Воркер: gVisor + пересборка агента + перезапуск (agent, beszel-agent, dozzle-agent)"
+  if ! command -v runsc >/dev/null 2>&1; then
+    if sudo -n true 2>/dev/null; then
+      sudo bash "$PROJECT_DIR/Configs/install-gvisor.sh"
+    else
+      log "ВНИМАНИЕ: runsc не установлен, а CONTAINER_RUNTIME по умолчанию runsc — деплои будут падать. Выполните: sudo bash $PROJECT_DIR/Configs/install-gvisor.sh"
+    fi
+  fi
   docker compose -f docker-compose-services-agent.yml build --pull
   docker compose -f docker-compose-services-agent.yml up -d --remove-orphans
 else

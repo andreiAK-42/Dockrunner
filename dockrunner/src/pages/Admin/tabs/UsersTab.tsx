@@ -184,7 +184,6 @@ export default function UsersTab({ users, plans, onChanged, onError }: UsersTabP
               <InputLabel>Роль</InputLabel>
               <Select value={role} label="Роль" onChange={(e) => setRole(e.target.value)}>
                 <MenuItem value="user">Пользователь</MenuItem>
-                <MenuItem value="viewer">Наблюдатель</MenuItem>
                 <MenuItem value="admin">Администратор</MenuItem>
               </Select>
             </FormControl>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -117,8 +118,12 @@ func (s *Server) handleContainerRecreate(w http.ResponseWriter, r *http.Request)
 		// Хостовые пути — только внутри workspace пользователя: иначе в
 		// контейнер можно смонтировать /etc или docker-сокет хоста.
 		if v.HostPath != "" {
-			abs, err := fsx.ResolveHostPath(s.cfg.Workspace, dep.Owner, v.HostPath)
+			abs, err := fsx.SecureResolve(s.cfg.Workspace, dep.Owner, v.HostPath)
 			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			if err := os.MkdirAll(abs, 0o755); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}

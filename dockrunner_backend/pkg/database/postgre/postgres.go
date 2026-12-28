@@ -81,7 +81,6 @@ func pingPool(ctx context.Context, pool *pgxpool.Pool) error {
 func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) error {
 	createExtension(ctx, pool, logger)
 	createAgentsTable(ctx, pool, logger)
-	createUsersTable(ctx, pool, logger)
 	createContainersTable(ctx, pool, logger)
 	createStorageTable(ctx, pool, logger)
 	createVolumesTable(ctx, pool, logger)
@@ -89,8 +88,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) error 
 	createLaunchRequestsTable(ctx, pool, logger)
 	createAgentPricingTable(ctx, pool, logger)
 	createBalanceTransactionsTable(ctx, pool, logger)
-	migrateUserBalance(ctx, pool, logger)
-	migrateUserSuperuser(ctx, pool, logger)
+	migrateBalancesStore(ctx, pool, logger)
 	migrateContainerExpiry(ctx, pool, logger)
 	migrateContainerResources(ctx, pool, logger)
 	migrateAgentHardware(ctx, pool, logger)
@@ -151,20 +149,31 @@ func createAgentsTable(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logg
 	}
 }
 
-func createUsersTable(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
-	execQuiet(ctx, pool, logger, "failed to create users table", `
-		CREATE TABLE IF NOT EXISTS users (
-			id UUID PRIMARY KEY,
-			login TEXT UNIQUE NOT NULL,
-			password_hash TEXT NOT NULL,
-			role TEXT NOT NULL DEFAULT 'user',
-			blocked BOOLEAN NOT NULL DEFAULT FALSE,
-			plan_id TEXT NOT NULL DEFAULT 'student',
-			plan_expires TIMESTAMPTZ NULL,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+// migrateBalancesStore: баланс переезжает из users.balance в отдельную таблицу
+// balances (атомарные апдейты с ledger), затем users сносится целиком —
+// идентичность (учётки/роли/блоки/пароли/планы) живёт в Keycloak.
+func migrateBalancesStore(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
+	execQuiet(ctx, pool, logger, "failed to create balances table", `
+		CREATE TABLE IF NOT EXISTS balances (
+			owner_login TEXT PRIMARY KEY,
+			balance DOUBLE PRECISION NOT NULL DEFAULT 0
 		);
 	`)
+	var usersExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'users')`).Scan(&usersExists); err != nil {
+		logger.Warn("failed to check users table", zap.Error(err))
+		return
+	}
+	if !usersExists {
+		return
+	}
+	execQuiet(ctx, pool, logger, "failed to copy balances from users", `
+		INSERT INTO balances (owner_login, balance)
+		SELECT login, balance FROM users
+		ON CONFLICT (owner_login) DO NOTHING;
+	`)
+	execQuiet(ctx, pool, logger, "failed to drop users table", `DROP TABLE IF EXISTS users;`)
+	logger.Info("users table dropped: identity moved to Keycloak, balances copied to balances table")
 }
 
 func createContainersTable(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
@@ -310,14 +319,6 @@ func createBalanceTransactionsTable(ctx context.Context, pool *pgxpool.Pool, log
 			created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 		);
 	`)
-}
-
-func migrateUserBalance(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
-	execQuiet(ctx, pool, logger, "failed to migrate users balance", `ALTER TABLE users ADD COLUMN IF NOT EXISTS balance DOUBLE PRECISION NOT NULL DEFAULT 0`)
-}
-
-func migrateUserSuperuser(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
-	execQuiet(ctx, pool, logger, "failed to migrate users superuser", `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_superuser BOOLEAN NOT NULL DEFAULT FALSE`)
 }
 
 func migrateContainerExpiry(ctx context.Context, pool *pgxpool.Pool, logger *zap.Logger) {
