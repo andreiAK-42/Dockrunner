@@ -1,21 +1,21 @@
 # Центральный сервер (`dockrunner_backend`)
 
-Go + Gin. Хранит пользователей и тарифы, выдаёт JWT, владеет RabbitMQ. Суточные метрики кластера копятся из heartbeat'ов в Postgres (график overview), логи пишутся в LOG_DIR/app.log, действия пользователей — в журнал аудита (вкладка «Аудит»). Метрики узлов в реальном времени — Beszel, live-логи контейнеров — Dozzle.
+Go + Gin. Учётки и токены — в Keycloak (бэкенд валидирует access-токены по JWKS и управляет учётками через Admin API), в Postgres — биллинг, ресурсы и заявки. Владеет RabbitMQ (задачи воркерам). Суточные метрики кластера копятся из heartbeat'ов в Postgres (график overview), логи пишутся в LOG_DIR/app.log, действия пользователей — в журнал аудита (вкладка «Аудит»). Метрики узлов в реальном времени — Beszel, live-логи контейнеров — Dozzle.
 
 ## Запуск
 
 ```bash
 cd dockrunner_backend
 cp .env.example .env   # заполнить секреты
-go run ./cmd/main
+go run ./cmd           # main-пакет лежит в cmd/ (cmd/main.go)
 ```
 
 Проверки: `GET /health`, `GET /ready` (статус Postgres).
 
-Живая документация API — Swagger UI: `http://localhost:8080/swagger/` (генерируется из аннотаций командой `swag init -g cmd/main.go -o docs`).
+Живая документация API — Swagger UI: `http://localhost:8080/swagger/` (генерируется из аннотаций командой `swag init -g cmd/main.go -o docs`). Учтите: сгенерированный Swagger местами устарел (например, ещё упоминает InfluxDB) — перегенерируйте после изменений роутов.
 
-Инфраструктура для разработки проще поднять контейнерами:
-`postgres:18` (5432), `rabbitmq:4-management` (5672), `henrygd/beszel` (8090), `amir20/dozzle` (8081).
+Инфраструктура для разработки проще поднять контейнерами из корневого `docker-compose-services.yml`:
+`postgres:18` (5432), `rabbitmq:4-management-alpine` (5672, веб-морда 15672), `keycloak:26.0` (8082) + своя `keycloak-db`, `henrygd/beszel` (8090), `amir20/dozzle` (8081). Keycloak обязателен: вход и токены живут в нём.
 
 ## Основные переменные окружения
 
@@ -26,6 +26,7 @@ go run ./cmd/main
 | `LOG_DIR`, `LOG_LEVEL` | файловый лог (в терминал — только важное) |
 | `AUDIT_RETENTION_DAYS` | сколько дней хранить журнал аудита (0 — не чистить) |
 | `RABBITMQ_URL` | общая шина с агентами |
+| `PORTS_MIN`, `PORTS_MAX` | диапазон хост-портов пользовательских контейнеров (default 3000–4000) |
 | `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID` | Keycloak (OIDC): валидация токенов по JWKS |
 | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` | bootstrap-админ master-realm для Admin API |
 | `ADMIN_LOGIN`, `ADMIN_PASSWORD` | главный админ, создаётся в Keycloak при старте |
@@ -34,21 +35,35 @@ go run ./cmd/main
 | `AGENT_TOKEN` | общий секрет воркеров для heartbeat |
 | `RATE_LIMIT_RPS`, `RATE_LIMIT_BURST` | лимит запросов |
 
+Нюансы:
+
+- `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `BCRYPT_COST` в `.env.example` — **наследие локальной авторизации, код их больше не читает** (токены выдаёт Keycloak, TTL настраиваются в realm). Можно удалить из рабочего `.env`.
+- Пароль RabbitMQ для compose задаётся переменной `RABBITMQ_PASSWORD` (её читает `docker-compose-services.yml`), а не `RABBITMQ_DEFAULT_PASS` из `.env.example`. Пароль в `RABBITMQ_URL` должен совпадать с ним, иначе бэкенд/агенты не подключатся к брокеру.
+- `DB_POSTGRES_ADMIN_URL`, `DB_MONGO_ADMIN_URL`, `OLLAMA_URL` — без них соответствующие интеграции видны в каталоге, но создать доступ нельзя («СУБД недоступна»).
+
 ## Роуты (`/api/v1`)
 
 - Вход/refresh/logout — в Keycloak (фронт ходит туда напрямую, OIDC PKCE); бэкенд валидирует access-токены по JWKS.
 - `POST /auth/register` — создаёт учётку в Keycloak через Admin API (только при `REGISTRATION_ENABLED=true`, иначе 403)
 - `GET /auth/me` — профиль по токену Keycloak (`Authorization: Bearer`)
-- `GET /ws` — единый канал событий панели по WebSocket (токен в `?token=`): `container.updated`, `check.updated`, `deployment_request.created/updated`. Клиент подписывается сообщениями `{"action":"subscribe","topics":["containers"]}`; владельцу и админам приходят только их события.
+- `GET /ws` — единый канал событий панели по WebSocket (аутентификация: первым сообщением `{"action":"auth","token":...}` либо токен в `?token=`): `container.updated`, `check.updated`, `deployment_request.created/updated`. Клиент подписывается сообщениями `{"action":"subscribe","topics":["containers"]}`; владельцу и админам приходят только их события.
 - `GET/POST/DELETE /servers`, `GET /users...` — воркеры и пользователи (по Bearer, часть — только `admin`)
 - `POST /agents/heartbeat` — heartbeat воркеров (по общему `AGENT_TOKEN`), `GET /agents` — список серверов для карты (по Bearer)
 - Админка (всё — Bearer + роль `admin`):
   `GET /users`, `POST /users` (`{login, password, role, plan_id}`),
-  `PATCH /users/:id/role|block|plan` (`{blocked}`, `{plan_id, expires}`),
+  `PATCH /users/:id/role|block|password|plan` (`{blocked}`, `{plan_id, expires}`),
+  `DELETE /users/:id` (каскад: контейнеры, тома, env-конфиги, файлы на воркерах, записи БД, балансы),
   `GET /admin/plans`, `GET /admin/containers`,
-  `POST /admin/containers/:id/{stop|restart|remove}`, `POST /admin/servers/:id/reboot` (запуск чужих контейнеров админу недоступен — только администрирование)
-  (действия уходят задачей в очередь `agent.<id>`, статусы возвращаются событиями в `events` и сразу рассылаются браузеру по `GET /ws`)
-- Контейнеры в стиле docker run: `POST /containers/check` (`{app_name, repo_url, node_id}` → 202, воркер клонирует и проверяет), `GET /containers/check/:id` (статус проверки для опроса), `POST /containers/run` (`{app_name, repo_url?, image?, container_name?, node_id, ports[], volumes[], env{}}` → сборка и запуск), `POST /containers/refresh` (`{app_name}` → стоп, свежий pull, пересборка, старт по сохранённым параметрам), `DELETE /containers/:id` (удалить свой контейнер → 202, запись исчезает по `container.removed`), `POST /containers/:id/start` (docker restart поднимает и остановленные), `POST /containers/:id/stop`, `GET /containers/mine` (свои контейнеры), `GET /containers/:id/logs` (прокси хвоста логов через воркер), `GET /containers/:id/logs/stream` (живые логи по WebSocket: сначала история, затем строки `{stream, line, time}`; токен в `?token=`), `GET /containers/:id/spec` (полные параметры с воркера), `GET /containers/:id/build-log` (лог сборки с воркера, пока статус `building`), `GET /containers/:id/build-log/stream` (то же по WebSocket: токен в `?token=`, query в логах затирается)
+  `POST /admin/containers/:id/{stop|restart|remove|forget}` (`forget` — снести запись без живого контейнера),
+  `PUT /admin/containers/:id/params`, `POST /admin/servers/:id/reboot`
+  (запуск чужих контейнеров админу недоступен — только администрирование;
+  действия уходят задачей в очередь `agent.<id>`, статусы возвращаются событиями в `events` и сразу рассылаются браузеру по `GET /ws`)
+- Контейнеры: `POST /containers/check` (`{app_name, repo_url, node_id, branch}` — ветка обязательна → 202, воркер клонирует и проверяет), `GET /containers/check/:id` (статус проверки для опроса), `POST /containers/run` (`{app_name, repo_url, node_id, ports[], volumes[], env{}, branch, cpu_cores, memory_gb, disk_gb, duration_hours, build_mode, services[]}` → сборка и запуск; **произвольный `image` запрещён**, `container_name` генерирует агент), `POST /containers/refresh` (`{app_name}` → стоп, свежий pull, пересборка, старт по сохранённым параметрам), `DELETE /containers/:id` (удалить свой контейнер → 202, запись исчезает по `container.removed`; `?force=true` — снести запись без онлайн-ноды), `POST /containers/:id/start` (docker restart поднимает и остановленные), `POST /containers/:id/stop`, `GET /containers/mine` (свои контейнеры), `GET /containers/busy-ports?node_id=` (занятые хост-порты узла по всем пользователям), `GET /containers/:id/stats`, `GET /containers/:id/logs` (прокси хвоста логов через воркер), `GET /containers/:id/logs/stream` (живые логи по WebSocket: сначала история, затем строки `{stream, line, time}`; токен в `?token=`), `GET /containers/:id/spec` (полные параметры с воркера), `GET /containers/:id/build-log` (лог сборки с воркера, пока статус `building`), `GET /containers/:id/build-log/stream` (то же по WebSocket: токен в `?token=`, query в логах затирается), `POST /containers/:id/recreate` (админ: пересоздать с новыми env/томами/restart), `POST /containers/:id/request-update` (пользователь: заявка на изменение параметров, нужно одобрение админа)
+- Заявки на деплой: `POST /deployment-requests` (создать; ресурсы и `duration_hours` обязательны, цена считается по тарифам узла), `GET /deployment-requests/mine`, `GET /deployment-requests/:id`; админ: `GET /admin/deployment-requests/pending`, `GET /admin/deployment-requests`, `POST /admin/deployment-requests/:id/approve|reject`, `PATCH /admin/deployment-requests/:id/price`. После одобрения приложение живёт `duration_hours` часов и автоматически удаляется (с контейнером и именованными томами; папки-тома `./...` остаются)
+- Интеграции и БД: `GET /integrations`, `GET /databases` (каталог: PostgreSQL, MongoDB, Ollama; доступность зависит от `DB_*_ADMIN_URL`/`OLLAMA_URL`), `GET /integrations/users`, `POST /integrations/users` (`{kind}` — создаёт пользователя и БД), `POST /integrations/users/:id/reset-password`, `DELETE /integrations/users/:id`; те же роуты зеркалируются под `/databases`
+- Балансы: `GET /balances/me`, `GET /balances/me/transactions`; админ: `GET /admin/balances/transactions`, `GET /admin/balances/:login`, `POST /admin/balances/:login/add`, `PATCH /admin/balances/:login`
+- Тарифы: `GET /pricing` (ставки узлов), `PUT /admin/pricing` (админ)
+- Аудит: `GET /admin/audit?actor=&page=&limit=` (админ; пишет все POST/PUT/PATCH/DELETE, тела запросов не логируются)
 - Тома: `GET /volumes`, `POST /volumes` (`{name, node_id, size_gb}`), `DELETE /volumes/:name?node=` (удаляет и на воркере); именованные тома из запусков подхватываются сами
 - Env-конфиги: `GET /env-configs`, `POST`, `PATCH /:id`, `DELETE /:id` (до 10 на пользователя, лимит проверяет бэкенд)
 - Квоты пользователя: `GET /quotas` → использовано/лимиты тарифа (приложения, порты, env, место); порты контейнеров хранятся в таблице и суммируются
@@ -83,11 +98,12 @@ bootstrap'ится в Keycloak из `.env`, остальных создаёт а
 
 | Очередь | Кто пишет | Кто читает | Содержимое |
 |---|---|---|---|
-| `agent.<id>` | централь | агент воркера | задачи `deploy`/`stop`/`restart`/`remove` |
-| `events` | агенты | централь | `deploy.completed`, `deploy.failed`, `container.stopped`… |
-| `notifications` | зарезервирована | — | — |
+| `agent.<id>` | централь | агент воркера | задачи `prepare`/`deploy`/`stop`/`restart`/`remove`/`reboot`/`recreate`/`user_cleanup`, файловые операции |
+| `events` | агенты | централь | `prepare.completed/failed`, `deploy.completed/failed`, `container.stopped/restarted/removed`, `op.failed`… |
 
-Задача деплоя: `{type, deployment_id, app_id, app_name, image, ports[], volumes[], env{}, restart_policy}`.
+Очередь `notifications` больше не объявляется (топология — только `agent.<id>` и `events`).
+
+Задача деплоя: `{type, deployment_id, app_id, app_name, owner, repo_url, branch, image, container_name, ports[], volumes[], env{}, restart_policy, cpu_cores, memory_gb, disk_gb, services[], build_mode}`. Удаление по истечении срока дополнительно шлёт `remove_volumes: true` (обычное ручное удаление тома сохраняет).
 
 ## Пользователи RabbitMQ
 
